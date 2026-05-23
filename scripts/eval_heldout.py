@@ -1,6 +1,13 @@
-"""Held-out evaluation with strict tool call and answer checking."""
+"""Held-out evaluation with strict tool call and answer checking.
 
-import json, re, time
+Supports four baselines:
+  Base_zero:      Instruct + ReAct prompt (zero-shot)
+  Base_fewshot:   Instruct + ReAct prompt + 2 few-shot examples
+  FT_v1_full:     Fine-tuned with full-text SFT (checkpoint-1000)
+  FT_v2_masked:   Fine-tuned with assistant-only loss (--v2_checkpoint)
+"""
+
+import argparse, json, re, time
 from collections import defaultdict
 from pathlib import Path
 
@@ -64,6 +71,19 @@ SYS_V2 = """You are a helpful assistant with access to tools:
 
 Format: Thought: <reasoning> Action: <tool(param="value")>
 After tool response: Thought: <reasoning> Final Answer: <answer>"""
+
+SYS_FEWSHOT = SYS_V1 + """
+
+Examples:
+User: 北京天气？
+Assistant: Thought: 查天气 Action: get_weather(city="北京")
+Observation: {"temperature":22,"condition":"晴"}
+Assistant: Thought: 已获取 Final Answer: 北京晴，22°C
+
+User: 苹果股价？
+Assistant: Thought: 代码AAPL Action: get_stock_price(symbol="AAPL")
+Observation: {"price":185.5,"change_pct":2.3}
+Assistant: Thought: 已获取 Final Answer: AAPL $185.5，涨2.3%"""
 
 def run_agent(model, tokenizer, case: dict, system_prompt: str, max_turns: int = 6) -> dict:
     conversation = [
@@ -143,37 +163,63 @@ def score_case(case: dict, result: dict) -> dict:
     }
 
 def main():
-    with open("data/eval/heldout_cases.json", encoding="utf-8") as f:
+    parser = argparse.ArgumentParser(description="Held-out ReAct evaluation")
+    parser.add_argument("--models", type=str, default="all",
+                        help="Comma-separated: base_zero,base_fewshot,ft_v1,ft_v2 or 'all'")
+    parser.add_argument("--v2_checkpoint", type=str, default=None,
+                        help="Path to FT_v2_masked checkpoint (required if ft_v2 selected)")
+    parser.add_argument("--cases", type=str, default="data/eval/heldout_cases.json")
+    parser.add_argument("--output", type=str, default="outputs/eval_heldout_results.json")
+    args = parser.parse_args()
+
+    with open(args.cases, encoding="utf-8") as f:
         cases = json.load(f)
     print(f"Test cases: {len(cases)}")
     for cat in ["single_tool","multi_tool","error_recovery","no_tool","ambiguous_args","unseen_tool"]:
         n = sum(1 for c in cases if c["category"] == cat)
         print(f"  {cat}: {n}")
 
-    print("\nLoading model...")
+    model_names = args.models.split(",") if args.models != "all" else ["base_zero","base_fewshot","ft_v1","ft_v2"]
+
+    print("\nLoading base model...")
     model, tokenizer = FastLanguageModel.from_pretrained(
         "unsloth/Qwen2.5-7B-Instruct-bnb-4bit", max_seq_length=2048, dtype=None, load_in_4bit=True,
     )
     FastLanguageModel.for_inference(model)
-    ft_model = PeftModel.from_pretrained(
+
+    ft_v1_model = PeftModel.from_pretrained(
         model, "outputs/react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000",
     )
-    FastLanguageModel.for_inference(ft_model)
+    FastLanguageModel.for_inference(ft_v1_model)
 
-    models = {
-        "Base_zero": (model, SYS_V1),
-        "FT_v1_full": (ft_model, SYS_V1),
+    ft_v2_model = None
+    if "ft_v2" in model_names:
+        if not args.v2_checkpoint:
+            print("Warning: --v2_checkpoint required for FT_v2, skipping")
+        elif Path(args.v2_checkpoint).exists():
+            ft_v2_model = PeftModel.from_pretrained(model, args.v2_checkpoint)
+            FastLanguageModel.for_inference(ft_v2_model)
+            print(f"FT_v2 loaded from {args.v2_checkpoint}")
+
+    all_models = {
+        "base_zero":    (model, SYS_V1, "Base zero-shot"),
+        "base_fewshot": (model, SYS_FEWSHOT, "Base few-shot"),
+        "ft_v1_full":   (ft_v1_model, SYS_V1, "FT v1 (full-text SFT)"),
     }
+    if ft_v2_model:
+        all_models["ft_v2_masked"] = (ft_v2_model, SYS_V1, "FT v2 (assistant-only loss)")
 
     all_results = []
-    for mname, (mdl, sys_prompt) in models.items():
+    for mname in model_names:
+        if mname not in all_models:
+            continue
+        mdl, sys_prompt, label = all_models[mname]
         print(f"\n{'='*50}")
-        print(f"Model: {mname}")
+        print(f"Model: {label} ({mname})")
         print(f"{'='*50}")
 
         metrics = defaultdict(list)
         for i, case in enumerate(cases):
-            # Use V2 system prompt for unseen_tool cases
             sp = SYS_V2 if case["category"] == "unseen_tool" else sys_prompt
             t0 = time.time()
             result = run_agent(mdl, tokenizer, case, sp)
@@ -185,7 +231,11 @@ def main():
                     metrics[k].append(v)
             metrics["time"].append(elapsed)
 
-            all_results.append({"model": mname, "case_id": case["id"], "category": case["category"], **scores, "tool_calls": result["tool_calls"], "final_answer": (result.get("final_answer") or "")[:200]})
+            all_results.append({
+                "model": mname, "case_id": case["id"], "category": case["category"],
+                **scores, "tool_calls": result["tool_calls"],
+                "final_answer": (result.get("final_answer") or "")[:200],
+            })
 
             if (i + 1) % 50 == 0:
                 passed = sum(metrics["passed"])
@@ -193,22 +243,21 @@ def main():
             torch.cuda.empty_cache()
 
         n = len(cases)
-        print(f"\n{mname} Results (n={n}):")
-        for k in ["passed", "tool_name_ok", "tool_args_ok", "answer_contains_ok", "answer_not_contains_ok", "no_obs_hall", "no_tool_when_unnecessary"]:
+        print(f"\n{label} Results (n={n}):")
+        for k in ["passed", "tool_name_ok", "tool_args_ok", "answer_contains_ok",
+                   "answer_not_contains_ok", "no_obs_hall", "no_tool_when_unnecessary"]:
             if k in metrics:
-                v = sum(metrics[k]) / n
-                print(f"  {k}: {v:.0%}")
+                print(f"  {k}: {sum(metrics[k])/n:.0%}")
 
         for cat in ["single_tool","multi_tool","error_recovery","no_tool","ambiguous_args","unseen_tool"]:
             cat_results = [r for r in all_results if r["model"] == mname and r["category"] == cat]
             if cat_results:
-                sr = sum(r["passed"] for r in cat_results) / len(cat_results)
-                print(f"  [{cat}] SR={sr:.0%}")
+                print(f"  [{cat}] SR={sum(r['passed'] for r in cat_results)/len(cat_results):.0%}")
 
-    out_path = "outputs/eval_heldout_results.json"
-    with open(out_path, "w", encoding="utf-8") as f:
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    with open(args.output, "w", encoding="utf-8") as f:
         json.dump(all_results, f, ensure_ascii=False, indent=2)
-    print(f"\nSaved to {out_path}")
+    print(f"\nSaved to {args.output}")
 
 if __name__ == "__main__":
     main()
