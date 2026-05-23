@@ -268,6 +268,7 @@ def main():
         eval_dataset=val_ds,
         max_seq_length=cfg["model"]["max_seq_length"],
         packing=False,
+        dataset_num_proc=4,
         callbacks=[SwanLabCallback()],
         **dataset_kwargs,
     )
