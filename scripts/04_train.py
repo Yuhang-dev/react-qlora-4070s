@@ -70,6 +70,7 @@ def main():
     parser.add_argument("--val_file", type=str, default=None)
     parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--deepspeed", type=str, default=None, help="DeepSpeed config path (e.g. configs/deepspeed_zero2.json)")
+    parser.add_argument("--mask_observation", action="store_true", help="Mask system/user/tool tokens, only compute loss on assistant")
     parser.add_argument("--experiment_name", type=str, default=None)
     args = parser.parse_args()
 
@@ -105,6 +106,7 @@ def main():
             "epochs": cfg["training"]["num_train_epochs"],
             "max_seq_length": cfg["model"]["max_seq_length"],
             "deepspeed": args.deepspeed is not None,
+            "mask_observation": args.mask_observation,
             "seed": seed,
         },
         logdir=str(output_root / "swanlogs"),
@@ -137,13 +139,55 @@ def main():
 
     print(f"Loading training data: {cfg['data']['train_file']}")
     train_ds = load_jsonl_dataset(cfg["data"]["train_file"])
-    train_ds = train_ds.map(format_chatml, batched=True)
 
     val_ds = None
     if cfg["data"]["val_file"] and Path(cfg["data"]["val_file"]).exists():
-        print(f"Loading validation data: {cfg['data']['val_file']}")
         val_ds = load_jsonl_dataset(cfg["data"]["val_file"])
-        val_ds = val_ds.map(format_chatml, batched=True)
+
+    if args.mask_observation:
+        print("Mask mode: system/user/tool tokens masked (labels=-100), only assistant computes loss")
+        train_ds = train_ds.map(format_chatml, batched=True)
+        val_ds = val_ds.map(format_chatml, batched=True) if val_ds else None
+
+        MARKER = "<|im_start|>"
+
+        def tokenize_with_mask(examples):
+            all_input_ids, all_labels = [], []
+            for text in examples["text"]:
+                blocks = text.split(MARKER)
+                input_ids, labels = [], []
+                for block in blocks:
+                    if not block:
+                        continue
+                    block_text = MARKER + block
+                    tok_ids = tokenizer.encode(block_text, add_special_tokens=False)
+                    input_ids.extend(tok_ids)
+                    if block.startswith("assistant\n"):
+                        labels.extend(tok_ids)
+                    else:
+                        labels.extend([-100] * len(tok_ids))
+                all_input_ids.append(input_ids)
+                all_labels.append(labels)
+            return {"input_ids": all_input_ids, "labels": all_labels}
+
+        train_ds = train_ds.map(tokenize_with_mask, batched=True, batch_size=50)
+        train_ds = train_ds.remove_columns(["messages", "text"])
+        if val_ds:
+            val_ds = val_ds.map(tokenize_with_mask, batched=True, batch_size=50)
+            val_ds = val_ds.remove_columns(["messages", "text"])
+
+        sl = train_ds[0]["labels"]
+        masked = sum(1 for l in sl if l == -100)
+        print(f"  Sample: {len(sl)-masked} loss tokens / {len(sl)} total ({masked/len(sl):.0%} masked)")
+        dataset_kwargs = {}
+    else:
+        print("Full-text SFT mode (all tokens participate in loss)")
+        train_ds = train_ds.map(format_chatml, batched=True)
+        if val_ds:
+            val_ds = val_ds.map(format_chatml, batched=True)
+        dataset_kwargs = {"dataset_text_field": "text"}
+
+    print(f"Train: {len(train_ds)}, Val: {len(val_ds) if val_ds else 0}")
 
     train_cfg = cfg["training"]
 
@@ -189,10 +233,10 @@ def main():
         args=training_args,
         train_dataset=train_ds,
         eval_dataset=val_ds,
-        dataset_text_field="text",
         max_seq_length=cfg["model"]["max_seq_length"],
         packing=False,
         callbacks=[SwanLabCallback()],
+        **dataset_kwargs,
     )
 
     print(f"\n{'='*50}")
@@ -205,7 +249,7 @@ def main():
     print(f"  LoRA:       r={lora_cfg['r']} alpha={lora_cfg['alpha']}")
     print(f"  Batch:      {train_cfg['per_device_train_batch_size']} x {train_cfg['gradient_accumulation_steps']} = {train_cfg['per_device_train_batch_size'] * train_cfg['gradient_accumulation_steps']}")
     print(f"  LR:         {train_cfg['learning_rate']}")
-    print(f"  Epochs:     {train_cfg['num_train_epochs']}")
+    print(f"  Mask obs:   {args.mask_observation}")
     if deepspeed_config:
         print(f"  DeepSpeed:  {deepspeed_config}")
     print(f"  SwanLab:    {output_root / 'swanlogs'}")
