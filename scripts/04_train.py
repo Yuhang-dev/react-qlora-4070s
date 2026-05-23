@@ -74,6 +74,7 @@ def main():
     parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--deepspeed", type=str, default=None, help="DeepSpeed config path (e.g. configs/deepspeed_zero2.json)")
     parser.add_argument("--mask_observation", action="store_true", help="Mask system/user/tool tokens, only compute loss on assistant")
+    parser.add_argument("--pretokenized", action="store_true", help="Load pre-tokenized datasets (data/processed/{train,val}_pretok)")
     parser.add_argument("--experiment_name", type=str, default=None)
     args = parser.parse_args()
 
@@ -141,14 +142,30 @@ def main():
     print(f"Trainable params: {trainable:,} / {total:,} ({100 * trainable / total:.2f}%)")
 
     print(f"Loading training data: {cfg['data']['train_file']}")
-    train_ds = load_jsonl_dataset(cfg["data"]["train_file"])
 
-    val_ds = None
-    if cfg["data"]["val_file"] and Path(cfg["data"]["val_file"]).exists():
-        val_ds = load_jsonl_dataset(cfg["data"]["val_file"])
+    if args.pretokenized:
+        from datasets import load_from_disk
+        train_path = cfg["data"]["train_file"].replace(".jsonl", "_pretok")
+        train_ds = load_from_disk(train_path)
+        if cfg["data"]["val_file"] and Path(cfg["data"]["val_file"]).exists():
+            val_path = cfg["data"]["val_file"].replace(".jsonl", "_pretok")
+            val_ds = load_from_disk(val_path)
+        else:
+            val_ds = None
+        print(f"Loaded pre-tokenized: {len(train_ds)} train, {len(val_ds) if val_ds else 0} val")
+    else:
+        train_ds = load_jsonl_dataset(cfg["data"]["train_file"])
+        val_ds = None
+        if cfg["data"]["val_file"] and Path(cfg["data"]["val_file"]).exists():
+            val_ds = load_jsonl_dataset(cfg["data"]["val_file"])
 
     if args.mask_observation:
         print("Mask mode: assistant-only loss (system/user/tool labels=-100)")
+
+        if not args.pretokenized:
+            train_ds = train_ds.map(format_chatml, batched=True)
+            if val_ds:
+                val_ds = val_ds.map(format_chatml, batched=True)
 
         def tokenize_messages_with_mask(messages, max_len):
             input_ids, labels = [], []
@@ -215,9 +232,10 @@ def main():
         dataset_kwargs = {"data_collator": MaskedCollator(tokenizer)}
     else:
         print("Full-text SFT mode (all tokens participate in loss)")
-        train_ds = train_ds.map(format_chatml, batched=True)
-        if val_ds:
-            val_ds = val_ds.map(format_chatml, batched=True)
+        if not args.pretokenized:
+            train_ds = train_ds.map(format_chatml, batched=True)
+            if val_ds:
+                val_ds = val_ds.map(format_chatml, batched=True)
         dataset_kwargs = {"dataset_text_field": "text"}
 
     print(f"Train: {len(train_ds)}, Val: {len(val_ds) if val_ds else 0}")
