@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 import unsloth  # noqa: F401 - must be first
 from unsloth import FastLanguageModel, is_bfloat16_supported
