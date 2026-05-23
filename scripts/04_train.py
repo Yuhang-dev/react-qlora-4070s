@@ -145,41 +145,71 @@ def main():
         val_ds = load_jsonl_dataset(cfg["data"]["val_file"])
 
     if args.mask_observation:
-        print("Mask mode: system/user/tool tokens masked (labels=-100), only assistant computes loss")
-        train_ds = train_ds.map(format_chatml, batched=True)
-        val_ds = val_ds.map(format_chatml, batched=True) if val_ds else None
+        print("Mask mode: assistant-only loss (system/user/tool labels=-100)")
 
-        MARKER = "<|im_start|>"
+        def tokenize_messages_with_mask(messages, max_len):
+            input_ids, labels = [], []
 
-        def tokenize_with_mask(examples):
-            all_input_ids, all_labels = [], []
-            for text in examples["text"]:
-                blocks = text.split(MARKER)
-                input_ids, labels = [], []
-                for block in blocks:
-                    if not block:
-                        continue
-                    block_text = MARKER + block
-                    tok_ids = tokenizer.encode(block_text, add_special_tokens=False)
-                    input_ids.extend(tok_ids)
-                    if block.startswith("assistant\n"):
-                        labels.extend(tok_ids)
-                    else:
-                        labels.extend([-100] * len(tok_ids))
-                all_input_ids.append(input_ids)
-                all_labels.append(labels)
-            return {"input_ids": all_input_ids, "labels": all_labels}
+            def add(text, train):
+                ids = tokenizer.encode(text, add_special_tokens=False)
+                input_ids.extend(ids)
+                if train:
+                    labels.extend(ids)
+                else:
+                    labels.extend([-100] * len(ids))
 
-        train_ds = train_ds.map(tokenize_with_mask, batched=True, batch_size=50)
-        train_ds = train_ds.remove_columns(["messages", "text"])
+            for m in messages:
+                role, content = m["role"], m["content"]
+                if role == "system":
+                    add(f"<|im_start|>system\n{content}<|im_end|>", train=False)
+                elif role == "user":
+                    add(f"<|im_start|>user\n{content}<|im_end|>", train=False)
+                elif role == "tool":
+                    add(f"<|im_start|>user\n<tool_response>\n{content}\n</tool_response><|im_end|>", train=False)
+                elif role == "assistant":
+                    add("<|im_start|>assistant\n", train=False)
+                    add(content, train=True)
+                    add("<|im_end|>", train=True)
+
+            return {"input_ids": input_ids[:max_len], "labels": labels[:max_len]}
+
+        max_len = cfg["model"]["max_seq_length"]
+
+        def tokenize_example(examples):
+            results = {"input_ids": [], "labels": []}
+            for msgs in examples["messages"]:
+                r = tokenize_messages_with_mask(msgs, max_len)
+                results["input_ids"].append(r["input_ids"])
+                results["labels"].append(r["labels"])
+            return results
+
+        train_ds = train_ds.map(tokenize_example, batched=True, batch_size=50, remove_columns=["messages"])
         if val_ds:
-            val_ds = val_ds.map(tokenize_with_mask, batched=True, batch_size=50)
-            val_ds = val_ds.remove_columns(["messages", "text"])
+            val_ds = val_ds.map(tokenize_example, batched=True, batch_size=50, remove_columns=["messages"])
 
         sl = train_ds[0]["labels"]
-        masked = sum(1 for l in sl if l == -100)
-        print(f"  Sample: {len(sl)-masked} loss tokens / {len(sl)} total ({masked/len(sl):.0%} masked)")
-        dataset_kwargs = {}
+        n_loss = sum(1 for l in sl if l != -100)
+        print(f"  Sample: {n_loss} loss / {len(sl)} total ({n_loss/len(sl):.0%} loss)")
+
+        class MaskedCollator:
+            def __init__(self, tok, pad_to_multiple=8):
+                self.tok = tok
+                self.pad_to = pad_to_multiple
+                if tok.pad_token_id is None:
+                    tok.pad_token = tok.eos_token
+
+            def __call__(self, features):
+                m = max(len(f["input_ids"]) for f in features)
+                if self.pad_to:
+                    m = ((m + self.pad_to - 1) // self.pad_to) * self.pad_to
+                pad = self.tok.pad_token_id
+                return {
+                    "input_ids": torch.tensor([f["input_ids"] + [pad] * (m - len(f["input_ids"])) for f in features], dtype=torch.long),
+                    "attention_mask": torch.tensor([[1] * len(f["input_ids"]) + [0] * (m - len(f["input_ids"])) for f in features], dtype=torch.long),
+                    "labels": torch.tensor([f["labels"] + [-100] * (m - len(f["labels"])) for f in features], dtype=torch.long),
+                }
+
+        dataset_kwargs = {"data_collator": MaskedCollator(tokenizer)}
     else:
         print("Full-text SFT mode (all tokens participate in loss)")
         train_ds = train_ds.map(format_chatml, batched=True)
