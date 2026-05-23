@@ -4,6 +4,9 @@ import argparse, json, os, random
 from datetime import datetime
 from pathlib import Path
 
+# Prevent CPU oversubscription during tokenization
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
 import unsloth  # noqa: F401 - must be first
 from unsloth import FastLanguageModel, is_bfloat16_supported
 
