@@ -185,7 +185,7 @@ def main():
                     metrics[k].append(v)
             metrics["time"].append(elapsed)
 
-            all_results.append({"model": mname, "case_id": case["id"], "category": case["category"], **scores, "tool_calls": result["tool_calls"], "final_answer": result.get("final_answer", "")[:200]})
+            all_results.append({"model": mname, "case_id": case["id"], "category": case["category"], **scores, "tool_calls": result["tool_calls"], "final_answer": (result.get("final_answer") or "")[:200]})
 
             if (i + 1) % 50 == 0:
                 passed = sum(metrics["passed"])
