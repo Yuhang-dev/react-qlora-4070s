@@ -225,13 +225,12 @@ def main():
             continue
         sys_prompt, label = all_models[mname]
 
-        # Switch adapter (use PEFT method directly to avoid transformers integration clash)
+        # Switch adapter
         if has_adapters:
-            from peft.peft_model import PeftModel as _PeftModel
             if mname in ("base_zero", "base_fewshot"):
-                _PeftModel.disable_adapters(model)
+                for aname in list(model.active_adapters):
+                    model.disable_adapter(aname)
             else:
-                _PeftModel.enable_adapters(model)
                 model.set_adapter(mname)
 
         print(f"\n{'='*50}")
