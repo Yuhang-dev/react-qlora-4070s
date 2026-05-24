@@ -210,6 +210,8 @@ def main():
             model.load_adapter(path, adapter_name=name)
             print(f"Loaded {name} adapter from {path}")
 
+    has_adapters = bool(adapter_names)
+
     all_models = {
         "base_zero":    (SYS_V1, "Base zero-shot"),
         "base_fewshot": (SYS_FEWSHOT, "Base few-shot"),
@@ -223,12 +225,14 @@ def main():
             continue
         sys_prompt, label = all_models[mname]
 
-        # Switch to correct adapter before evaluation
-        if mname in ("base_zero", "base_fewshot"):
-            model.disable_adapters()
-        else:
-            model.enable_adapters()
-            model.set_adapter(mname)
+        # Switch adapter (use PEFT method directly to avoid transformers integration clash)
+        if has_adapters:
+            from peft.peft_model import PeftModel as _PeftModel
+            if mname in ("base_zero", "base_fewshot"):
+                _PeftModel.disable_adapters(model)
+            else:
+                _PeftModel.enable_adapters(model)
+                model.set_adapter(mname)
 
         print(f"\n{'='*50}")
         print(f"Model: {label} ({mname})")
