@@ -327,6 +327,11 @@ def main():
     if train_cfg.get("gradient_checkpointing_kwargs"):
         ta_kwargs["gradient_checkpointing_kwargs"] = train_cfg["gradient_checkpointing_kwargs"]
 
+    # DDP + QLoRA + gradient checkpointing: need static graph
+    if n_gpus > 1 and not deepspeed_config:
+        ta_kwargs["ddp_find_unused_parameters"] = False
+        ta_kwargs["fsdp"] = None  # ensure not conflicting
+
     training_args = TrainingArguments(**ta_kwargs)
 
     trainer = SFTTrainer(
@@ -361,6 +366,13 @@ def main():
     print(f"{'='*50}\n")
 
     torch.cuda.empty_cache()
+
+    # DDP static graph for QLoRA + gradient checkpointing
+    if n_gpus > 1 and not deepspeed_config:
+        import torch.distributed as dist
+        if dist.is_initialized():
+            dist._set_static_graph()
+
     trainer.train()
 
     if is_main:
