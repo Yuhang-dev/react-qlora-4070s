@@ -208,7 +208,7 @@ def main():
         first = sorted(adapter_names)[0]
         model = PeftModel.from_pretrained(model, ckpt_map[first], adapter_name=first)
         FastLanguageModel.for_inference(model)
-        print(f"Loaded {first} adapter from {first_path}")
+        print(f"Loaded {first} adapter from {ckpt_map[first]}")
 
         for name in sorted(adapter_names):
             if name == first:
