@@ -11,7 +11,62 @@ Base Model: unsloth/Qwen2.5-7B-Instruct-bnb-4bit (4-bit quantized)
 Fine-tuning: QLoRA (r=32, alpha=64, target all Q/K/V/O/gate/up/down)
 Training:    Unsloth + SFTTrainer, effective batch 16, 2 epochs, lr=8e-5 cosine
 Hardware:    2x NVIDIA RTX 4090 D (24GB each), DDP (torchrun)
+Remote:      autodl container, connect via SSH
 ```
+
+## Quick Reference: Commands
+
+### Remote Server Setup
+```bash
+ssh -p 33346 root@connect.westb.seetacloud.com
+# password: iEVnDaJ8i6uf
+
+# After login:
+cd /root/autodl-tmp && source react_env/bin/activate && cd ReAct-Qlora
+source /etc/network_turbo  # network acceleration (HF mirror)
+export HF_TOKEN=<your_hf_token>
+```
+
+### Training
+```bash
+# Standard training command (from ReAct-Qlora directory):
+nohup torchrun --nproc_per_node=2 scripts/04_train.py \
+    --experiment_name <NAME> \
+    --mask_observation \
+    --train_file <TRAIN_FILE> \
+    --val_file data/processed/val.jsonl \
+    --output_dir outputs \
+    > /root/autodl-tmp/train.log 2>&1 &
+
+# Monitor:
+tail -f /root/autodl-tmp/train.log
+```
+
+### Evaluation
+```bash
+# Generic command:
+python scripts/eval_heldout.py \
+    --models <model1,model2,...> \
+    --checkpoints "name1:path1,name2:path2" \
+    --output outputs/eval_results.json
+
+# Example:
+python scripts/eval_heldout.py \
+    --models ft_v1,ft_v2,ft_v4 \
+    --checkpoints "ft_v1:outputs/react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000,ft_v2:outputs/test_2x4090_20260524_1015/checkpoint-1000,ft_v4:outputs/test_v4_errrec_20260524_1926/final_lora" \
+    --output outputs/eval_v4_results.json
+```
+
+### Git Workflow
+```bash
+# Local: commit and push
+git add <files> && git commit -m "message" && git push origin master
+
+# Remote: pull
+cd /root/autodl-tmp/ReAct-Qlora && git pull
+```
+
+---
 
 ## Project Structure
 
@@ -19,35 +74,99 @@ Hardware:    2x NVIDIA RTX 4090 D (24GB each), DDP (torchrun)
 ReAct-Qlora/
 │
 ├── scripts/
-│   ├── 04_train.py           # Training script (Unsloth QLoRA, DDP/DeepSpeed)
-│   ├── eval_heldout.py       # Held-out evaluation with strict scoring
-│   └── ...                   # Data preprocessing scripts
+│   ├── 04_train.py                     # Training script (Unsloth QLoRA, DDP)
+│   ├── 05_generate_no_tool.py          # Generate no_tool training samples
+│   ├── 05b_generate_error_recovery.py  # Generate error_recovery training samples
+│   ├── eval_heldout.py                 # Held-out evaluation with strict scoring
+│   └── ...
 │
 ├── configs/
-│   ├── train_config.yaml     # Training hyperparameters
-│   └── deepspeed_zero2.json  # DeepSpeed config (unused, using DDP)
+│   └── train_config.yaml               # Training hyperparameters
 │
 ├── data/
 │   ├── processed/
-│   │   ├── train.jsonl       # 8,640 training samples
-│   │   ├── val.jsonl         # 1,080 validation samples
-│   │   ├── test.jsonl        # Test set
-│   │   ├── train_pretok/     # Pre-tokenized training data
-│   │   └── val_pretok/       # Pre-tokenized validation data
+│   │   ├── train.jsonl                 # Original 8,640 training samples
+│   │   ├── val.jsonl                   # 1,080 validation samples
+│   │   ├── test.jsonl                  # Test set
+│   │   ├── no_tool_train.jsonl         # Generated: 2,000 no-tool samples
+│   │   ├── error_recovery_train.jsonl  # Generated: 550 error recovery samples
+│   │   ├── train_v3.jsonl              # Combined v3: 8,640+2,000+37
+│   │   └── train_v4.jsonl              # Combined v4: 8,640+550
 │   └── eval/
-│       └── heldout_cases.json # 200 test cases across 6 categories
+│       └── heldout_cases.json          # 200 test cases across 6 categories
 │
 ├── outputs/
-│   ├── react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000/  # FT v1 (full-text SFT)
-│   ├── test_2x4090_20260524_1015/checkpoint-1000/             # FT v2 (masked loss)
-│   └── eval_heldout_results.json                               # Latest eval results
+│   ├── react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000/  # v1 (full-text SFT)
+│   ├── test_2x4090_20260524_1015/checkpoint-1000/             # v2 (masked SFT) ★ BEST
+│   ├── test_v3_notool_errrec_20260524_1633/final_lora/        # v3 (no_tool+errrec, regressed)
+│   ├── test_v4_errrec_20260524_1926/final_lora/               # v4 (errrec only, running)
+│   └── eval_*_results.json                                     # Eval outputs
 │
-└── src/demo/app.py            # Gradio interactive demo
+├── src/demo/app.py                     # Gradio interactive demo
+└── PROJECT_REPORT.md                   # This file
 ```
+
+---
+
+## Training Runs Summary
+
+| Run | Train Data | Samples | Epochs | Steps | Train Loss | Eval Loss | Notes |
+|-----|-----------|---------|--------|-------|-----------|-----------|-------|
+| v1 | train.jsonl | 8,640 | 2 | 1,080 | - | ~0.10 | Full-text SFT. From May 8. |
+| v2 | train.jsonl | 8,640 | 2 | 1,080 | 0.158 | 0.099 | Masked SFT (assistant-only loss). **Current best.** |
+| v3 | train_v3.jsonl | 10,677 | 2 | 1,334 | 0.157 | 0.099 | v2 data + 2,000 no_tool + 37 error_recovery. **Regressed on tool tasks.** |
+| v4 | train_v4.jsonl | 9,190 | 2 | 1,148 | 0.161 | - | v2 data + 550 error_recovery. **Running.** |
+
+### Training Commands Used
+
+```bash
+# v2 (Best model):
+torchrun --nproc_per_node=2 scripts/04_train.py \
+    --experiment_name test_2x4090 \
+    --pretokenized --mask_observation \
+    --output_dir outputs
+
+# v3 (no_tool + error_recovery):
+torchrun --nproc_per_node=2 scripts/04_train.py \
+    --experiment_name test_v3_notool_errrec \
+    --mask_observation \
+    --train_file data/processed/train_v3.jsonl \
+    --val_file data/processed/val.jsonl \
+    --output_dir outputs
+
+# v4 (error_recovery only):
+torchrun --nproc_per_node=2 scripts/04_train.py \
+    --experiment_name test_v4_errrec \
+    --mask_observation \
+    --train_file data/processed/train_v4.jsonl \
+    --val_file data/processed/val.jsonl \
+    --output_dir outputs
+```
+
+### v3/v4 Data Generation
+
+```bash
+# Generate no_tool samples:
+python scripts/05_generate_no_tool.py
+# → data/processed/no_tool_train.jsonl (2,000 samples)
+
+# Generate error_recovery samples:
+python scripts/05b_generate_error_recovery.py
+# → data/processed/error_recovery_train.jsonl (550 samples)
+
+# Merge datasets on remote:
+cat data/processed/train.jsonl data/processed/no_tool_train.jsonl \
+    data/processed/error_recovery_train.jsonl > data/processed/train_v3.jsonl
+
+cat data/processed/train.jsonl data/processed/error_recovery_train.jsonl \
+    > data/processed/train_v4.jsonl
+```
+
+---
 
 ## Training Data
 
-**8,640 training samples** in ChatML format, covering 5+ tools:
+**Original 8,640 samples** in ChatML format, covering 5+ tools:
 - `get_weather(city)` — weather queries
 - `get_stock_price(symbol)` — stock price queries
 - `search_web(query)` — web search
@@ -55,20 +174,22 @@ ReAct-Qlora/
 - `get_time(city)` — time queries
 - Plus 3 generative tools: `query_order`, `book_hotel`, `translate_text`
 
-Each sample contains multi-turn ReAct trajectories with Thought → Action → Observation → Final Answer.
+Each sample contains multi-turn ReAct trajectories: system prompt → user question → Thought + Action → tool Observation → Thought + Final Answer.
 
-**Training configurations compared:**
-- **FT v1 (full-text SFT)**: Standard SFT, ALL tokens participate in loss (system, user, tool, assistant)
-- **FT v2 (masked SFT)**: Assistant-only loss — system/user/tool tokens labeled -100, only assistant tokens compute loss
+**Generated datasets:**
+- **no_tool_train.jsonl** (2,000): Common knowledge Q&A without tools (math, geography, science, history, culture, language, daily advice). Teaches model when NOT to call tools.
+- **error_recovery_train.jsonl** (550): Multi-turn error recovery trajectories covering: invalid city/symbol → search fallback, math errors, empty search results, timeouts → retry, partial multi-tool failure, server errors, wrong parameter format → retry.
+
+---
 
 ## Evaluation
 
 ### Setup
 - **200 held-out test cases** across 6 categories
-- **4 baselines**: base_zero, base_fewshot, ft_v1 (full-text SFT), ft_v2 (masked SFT)
-- **Strict scoring**: tool name match, tool argument match, answer keyword check, hallucination detection, unnecessary tool detection
+- **Scoring**: tool name match, tool argument match, answer keyword check, hallucination detection, unnecessary tool detection, no-tool-when-unnecessary
 - Mock tool executor returns pre-defined observations from test cases
 - `temperature=0.1, do_sample=True, max_new_tokens=256, max_turns=6`
+- `--checkpoints` arg dynamically loads any number of LoRA adapters with adapter switching
 
 ### Eval Categories
 | Category | Count | Description |
@@ -80,57 +201,95 @@ Each sample contains multi-turn ReAct trajectories with Thought → Action → O
 | ambiguous_args | 20 | Ambiguous input requiring disambiguation |
 | unseen_tool | 20 | Tools not in training set (generalization) |
 
-## Results (200 cases)
+---
 
-### Overall
-| Model | Pass | Tool Name | Tool Args | Answer | Hallucination | No Tool Unnecessary |
-|-------|------|-----------|-----------|--------|---------------|---------------------|
-| base_zero | 12% | 24% | 98% | 36% | 100% | 100% |
-| base_fewshot | 8% | 24% | 98% | 36% | 41% | 100% |
-| ft_v1 | **34%** | **85%** | 74% | **62%** | 100% | 82% |
-| ft_v2 | **34%** | **85%** | 76% | **62%** | 100% | 82% |
+## Results
 
-### By Category
+### v1 vs v2 Comparison (200 cases)
+
+| Model | Pass | Tool Name | Tool Args | Answer | Hallucination | No Tool Unnec |
+|-------|------|-----------|-----------|--------|---------------|----------------|
+| base_zero | 11% | 26% | 98% | 38% | 100% | 100% |
+| base_fewshot | 8% | 23% | 99% | 36% | 40% | 100% |
+| ft_v1 (full-text SFT) | 36% | 86% | 76% | 62% | 100% | 82% |
+| ft_v2 (masked SFT) ★ | **36%** | **86%** | **76%** | **63%** | 100% | 82% |
+
+### By Category (v1 vs v2)
+
 | Category | base_zero | base_fewshot | ft_v1 | ft_v2 |
 |----------|-----------|-------------|-------|-------|
-| single_tool | 0% | 0% | **70%** | 68% |
-| multi_tool | 2% | 0% | **52%** | 54% |
-| error_recovery | 0% | 0% | 5% | 0% |
-| no_tool | **85%** | 55% | 0% | 5% |
-| ambiguous_args | 20% | 5% | 10% | 10% |
-| unseen_tool | 10% | 15% | 15% | **20%** |
+| single_tool | 0% | 0% | **74%** | 68% |
+| multi_tool | 0% | 0% | **56%** | **56%** |
+| error_recovery | 0% | 0% | 2% | **5%** |
+| no_tool | **75%** | 50% | 0% | 5% |
+| ambiguous_args | 15% | 10% | 10% | 10% |
+| unseen_tool | 20% | 20% | 20% | 20% |
 
-### Key Findings
+### v3 Results (no_tool + error_recovery — REGRESSED)
 
-1. **FT v1 ≈ FT v2**: Assistant-only loss provides no significant benefit over full-text SFT. Both achieve 34% overall pass rate with near-identical per-category scores.
+| Metric | ft_v1 | ft_v2 | ft_v3 |
+|--------|-------|-------|-------|
+| Pass | 36% | 36% | 32% ↓ |
+| Tool Name | 86% | 86% | 86% |
+| Tool Args | 76% | 76% | 71% ↓ |
+| Single Tool | 74% | 68% | 66% ↓ |
+| Multi Tool | 56% | 56% | 42% ↓ |
+| Error Recovery | 2% | 5% | 5% |
+| No Tool | 0% | 5% | 10% ↑ |
+| Unseen Tool | 20% | 20% | 25% ↑ |
 
-2. **FT massively improves tool usage**: Tool name accuracy jumps from 24% → 85%. Single-tool tasks go from 0% → 70%. Multi-tool tasks from 0% → 52%.
+**Conclusion**: Adding no_tool data diluted tool-using capability. no_tool improved (0%→10%) but multi_tool dropped hard (56%→42%). **Abandoned in favor of v4 approach.**
 
-3. **FT over-tools on common knowledge**: FT models call tools for questions like "1+1=?" or "What is the capital of China?" (no_tool drops from 85% → 0%). Training data only contains tool-using samples, teaching the model that every query needs a tool.
+### v4 Results (error_recovery only, 550 samples) — RUNNING
 
-4. **few-shot actively harmful**: Examples containing "Observation:" format cause 59% hallucination rate — the model learns to fabricate observations rather than wait for real tool results.
+---
 
-5. **Error recovery is the hardest category**: Both FT models under 5%. Training data lacks sufficient error-recovery trajectories.
+## Key Findings
 
-6. **Base model has surprisingly good tool argument formatting** (98%) — it inherits structured output ability from pretraining, but doesn't know WHICH tool to call (24%).
+1. **v1 ≈ v2**: Assistant-only loss provides no significant benefit over full-text SFT. Both achieve 36% overall. v2 chosen as best for marginally better error_recovery (5% vs 2%).
+
+2. **FT massively improves tool usage**: Tool name accuracy jumps from 26% → 86%. Single-tool from 0% → 74%. Multi-tool from 0% → 56%.
+
+3. **FT over-tools on common knowledge** (biggest remaining weakness): FT models call tools for questions like "1+1=?" (no_tool: 0-5%). All 8,640 training samples contain tool calls — the model never learned to NOT use tools.
+
+4. **v3 data-mixing degrades tool performance**: Adding non-tool samples diluted core tool-using capability (multi_tool: 56%→42%). The gain in no_tool (5%→10%) didn't compensate.
+
+5. **few-shot actively harmful**: Examples with "Observation:" format cause 59% hallucination (no_obs_hall: 40%).
+
+6. **Error recovery marginally improved**: v4 adds 550 error-recovery samples to original 8,640 without dilution. Results pending.
+
+7. **Base model has good tool argument formatting** (98%) from pretraining, but doesn't know which tool to call (26%).
+
+---
 
 ## Bugs Found and Fixed
 
-1. **LoRA nesting/pollution** (critical): `PeftModel.from_pretrained()` modifies the base model in-place. Calling it twice on the same model caused adapter stacking — ft_v2 evaluated with both v1+v2 weights. Fixed by using `PeftModel.from_pretrained(adapter_name=)` + `load_adapter()` + `set_adapter()` pattern.
+1. **LoRA nesting/pollution** (critical): `PeftModel.from_pretrained()` modifies base model in-place. Calling it twice caused adapter stacking (v2 evaluated with v1+v2 weights). Fixed with `adapter_name=` + `load_adapter()` + `set_adapter()` pattern.
 
-2. **Dictionary key mismatch** (critical): Dict keys `ft_v1_full`/`ft_v2_masked` didn't match command-line values `ft_v1`/`ft_v2`. fine-tuned models were silently skipped in every prior eval run.
+2. **Dictionary key mismatch** (critical): Keys `ft_v1_full`/`ft_v2_masked` vs cmdline values `ft_v1`/`ft_v2`. FT models silently skipped. Fixed by unifying key names, then refactored to dynamic `--checkpoints` arg.
 
-3. **Tool args not stored** (critical): `tool_calls.append(action[0])` only stored tool name, discarding parameters. `score_case` rebuilt params from empty string, causing tool_args_ok to always fail. Fixed by storing full `(name, params)` tuple.
+3. **Tool args not stored** (critical): `tool_calls.append(action[0])` discarded parameters. `score_case` rebuilt with empty params → tool_args_ok always 20%. Fixed by storing full `(name, params)` tuple.
 
-4. **SwanLab crash in DDP** (minor): `swanlab.log()` called after `init()` failure in DDP mode. Fixed with try/except guard.
+4. **SwanLab crash in DDP**: `swanlab.log()` called after `init()` failure. Fixed with try/except.
 
-5. **PEFT `disable_adapter` API** (compatibility): PEFT 0.19.1 uses `disable_adapter()` as a context manager, not a regular method. Fixed with `with model.disable_adapter():` for base model evaluations.
+5. **PEFT `disable_adapter` API**: PEFT 0.19 uses `disable_adapter()` as context manager. Fixed with `with model.disable_adapter():`.
 
-## Next Steps
+6. **`load_best_model_at_end` crash**: PEFT/transformers version mismatch in `_load_best_model`. Fixed by setting `load_best_model_at_end: false` in config — checkpoint saves every 200 steps anyway.
 
-1. **Fix no_tool degradation**: Mix ~20% non-tool-using samples into training data so FT models learn when NOT to call tools
-2. **Improve error recovery**: Add error-recovery trajectories to training data (tool error → fallback strategy)
-3. **Scale training data**: Current 8,640 samples may be insufficient for robust tool parameter learning
-4. **Chat template alignment**: Training uses custom format vs eval's `apply_chat_template()` — unify for consistency
-5. **Gradio demo integration**: Wire the best checkpoint into `src/demo/app.py` for interactive testing
-6. **Better few-shot design**: Remove Observation from examples to prevent hallucination
+---
+
+## Current State & Next Steps
+
+### Current Best: v2
+- Checkpoint: `outputs/test_2x4090_20260524_1015/checkpoint-1000`
+- 36% pass rate, 86% tool name, 74% single_tool, 56% multi_tool
+
+### Pending
+- **v4 eval**: error_recovery-focused training (550 error recovery samples mixed with 8,640 original). Expected: error_recovery improvement without tool degradation.
+- **v5 plan**: If v4 helps, try balanced no_tool approach (fewer no_tool samples, ~5% ratio) to avoid dilution.
+
+### Remaining Weaknesses
+1. **no_tool**: Model calls tools for everything (0-5%). Needs careful data mixing to avoid diluting tool ability.
+2. **error_recovery**: Best is 5%. Needs more diverse error trajectories. v4 testing this.
+3. **Gradio demo**: `src/demo/app.py` still uses simulated trajectory. Wire real model inference.
+4. **Chat template alignment**: Training uses custom format; eval uses `apply_chat_template()`. Unify for consistency.
