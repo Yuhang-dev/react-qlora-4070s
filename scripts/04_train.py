@@ -368,10 +368,10 @@ def main():
     torch.cuda.empty_cache()
 
     # DDP static graph for QLoRA + gradient checkpointing
-    if n_gpus > 1 and not deepspeed_config:
-        import torch.distributed as dist
-        if dist.is_initialized():
-            dist._set_static_graph()
+    # if n_gpus > 1 and not deepspeed_config:
+    #     import torch.distributed as dist
+    #     if dist.is_initialized():
+    #         dist._set_static_graph()
 
     trainer.train()
 
