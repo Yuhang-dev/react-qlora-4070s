@@ -165,15 +165,21 @@ def main():
     parser = argparse.ArgumentParser(description="Held-out ReAct evaluation")
     parser.add_argument("--models", type=str, default="all",
                         help="Comma-separated: base_zero,base_fewshot,ft_v1,ft_v2 or 'all'")
-    parser.add_argument("--v1_checkpoint", type=str,
-                        default="outputs/react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000")
-    parser.add_argument("--v2_checkpoint", type=str, default=None,
-                        help="Path to FT_v2_masked checkpoint (required if ft_v2 selected)")
-    parser.add_argument("--v3_checkpoint", type=str, default=None,
-                        help="Path to FT_v3 (no_tool + error_recovery) checkpoint")
+    parser.add_argument("--checkpoints", type=str, default="",
+                        help="Extra adapters as name:path pairs, comma-separated. "
+                             "Example: ft_v1:outputs/xxx/ckpt-1000,ft_v2:outputs/yyy/ckpt-1000")
     parser.add_argument("--cases", type=str, default="data/eval/heldout_cases.json")
     parser.add_argument("--output", type=str, default="outputs/eval_heldout_results.json")
     args = parser.parse_args()
+
+    # Parse checkpoint map from --checkpoints
+    ckpt_map = {}
+    if args.checkpoints:
+        for pair in args.checkpoints.split(","):
+            pair = pair.strip()
+            if ":" in pair:
+                name, path = pair.split(":", 1)
+                ckpt_map[name.strip()] = path.strip()
 
     with open(args.cases, encoding="utf-8") as f:
         cases = json.load(f)
@@ -182,7 +188,9 @@ def main():
         n = sum(1 for c in cases if c["category"] == cat)
         print(f"  {cat}: {n}")
 
-    model_names = args.models.split(",") if args.models != "all" else ["base_zero","base_fewshot","ft_v1","ft_v2","ft_v3"]
+    # Default model list includes all checkpoint names + base models
+    all_known = ["base_zero", "base_fewshot"] + sorted(ckpt_map.keys())
+    model_names = args.models.split(",") if args.models != "all" else all_known
 
     print("\nLoading base model...")
     model, tokenizer = FastLanguageModel.from_pretrained(
@@ -192,42 +200,31 @@ def main():
 
     # Wrap base model into PeftModel with named adapters (avoids in-place nesting)
     adapter_names = set()
-    if "ft_v1" in model_names and Path(args.v1_checkpoint).exists():
-        adapter_names.add("ft_v1")
-    if "ft_v2" in model_names and args.v2_checkpoint and Path(args.v2_checkpoint).exists():
-        adapter_names.add("ft_v2")
-    if "ft_v3" in model_names and args.v3_checkpoint and Path(args.v3_checkpoint).exists():
-        adapter_names.add("ft_v3")
-
-    def _ckpt_path(name):
-        if name == "ft_v1": return args.v1_checkpoint
-        if name == "ft_v2": return args.v2_checkpoint
-        if name == "ft_v3": return args.v3_checkpoint
-        return None
+    for name in model_names:
+        if name in ckpt_map and Path(ckpt_map[name]).exists():
+            adapter_names.add(name)
 
     if adapter_names:
         first = sorted(adapter_names)[0]
-        first_path = _ckpt_path(first)
-        model = PeftModel.from_pretrained(model, first_path, adapter_name=first)
+        model = PeftModel.from_pretrained(model, ckpt_map[first], adapter_name=first)
         FastLanguageModel.for_inference(model)
         print(f"Loaded {first} adapter from {first_path}")
 
         for name in sorted(adapter_names):
             if name == first:
                 continue
-            path = _ckpt_path(name)
-            model.load_adapter(path, adapter_name=name)
-            print(f"Loaded {name} adapter from {path}")
+            model.load_adapter(ckpt_map[name], adapter_name=name)
+            print(f"Loaded {name} adapter from {ckpt_map[name]}")
 
     has_adapters = bool(adapter_names)
 
+    # Build model registry dynamically from checkpoints
     all_models = {
         "base_zero":    (SYS_V1, "Base zero-shot"),
         "base_fewshot": (SYS_FEWSHOT, "Base few-shot"),
-        "ft_v1":        (SYS_V1, "FT v1 (full-text SFT)"),
-        "ft_v2":        (SYS_V1, "FT v2 (assistant-only loss)"),
-        "ft_v3":        (SYS_V1, "FT v3 (+no_tool +error_recovery)"),
     }
+    for name in adapter_names:
+        all_models[name] = (SYS_V1, f"FT {name}")
 
     all_results = []
     for mname in model_names:
