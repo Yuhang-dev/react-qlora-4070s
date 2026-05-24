@@ -115,7 +115,7 @@ def run_agent(model, tokenizer, case: dict, system_prompt: str, max_turns: int =
             break
 
         if action:
-            tool_calls.append(action[0])
+            tool_calls.append(action)  # store full (name, params) tuple
             obs = execute(raw)
             conversation.append({"role": "tool", "content": obs})
         else:
@@ -130,21 +130,19 @@ def run_agent(model, tokenizer, case: dict, system_prompt: str, max_turns: int =
 
 def score_case(case: dict, result: dict) -> dict:
     expected_names = [tc["name"] for tc in case["expected_tool_calls"]]
-    got_names = result["tool_calls"]
+    got_names = [tc[0] for tc in result["tool_calls"]]  # extract name from (name, params) tuples
 
     tool_name_ok = expected_names == got_names if expected_names else True
     tool_args_ok = True
     if expected_names:
         for i, tc in enumerate(case["expected_tool_calls"]):
             if i < len(result["tool_calls"]):
-                act = extract_action(f'Action: {result["tool_calls"][i]}("")')
-                if act:
-                    name, params = act
-                    expected_args = tc.get("args", {})
-                    for k, v in expected_args.items():
-                        if k not in params or str(params[k]) != str(v):
-                            tool_args_ok = False
-                            break
+                _, params = result["tool_calls"][i]  # use stored params directly
+                expected_args = tc.get("args", {})
+                for k, v in expected_args.items():
+                    if k not in params or str(params[k]) != str(v):
+                        tool_args_ok = False
+                        break
 
     ans = result.get("final_answer") or ""
     contains_ok = check_must_contain(ans, case["final_answer_must_contain"])
