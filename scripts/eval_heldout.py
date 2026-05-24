@@ -9,6 +9,7 @@ Supports four baselines:
 
 import argparse, json, re, time
 from collections import defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 
 import torch, unsloth
@@ -225,48 +226,46 @@ def main():
             continue
         sys_prompt, label = all_models[mname]
 
-        # Switch adapter
-        if has_adapters:
-            if mname in ("base_zero", "base_fewshot"):
-                for aname in list(model.active_adapters):
-                    model.disable_adapter(aname)
-            else:
+        # Base evals: temporarily disable all adapters (PEFT context manager)
+        ctx = model.disable_adapter() if has_adapters and mname in ("base_zero", "base_fewshot") else nullcontext()
+        with ctx:
+            if has_adapters and mname not in ("base_zero", "base_fewshot"):
                 model.set_adapter(mname)
 
-        print(f"\n{'='*50}")
-        print(f"Model: {label} ({mname})")
-        print(f"{'='*50}")
+            print(f"\n{'='*50}")
+            print(f"Model: {label} ({mname})")
+            print(f"{'='*50}")
 
-        metrics = defaultdict(list)
-        for i, case in enumerate(cases):
-            sp = SYS_V2 if case["category"] == "unseen_tool" else sys_prompt
-            t0 = time.time()
-            result = run_agent(model, tokenizer, case, sp)
-            elapsed = time.time() - t0
-            scores = score_case(case, result)
+            metrics = defaultdict(list)
+            for i, case in enumerate(cases):
+                sp = SYS_V2 if case["category"] == "unseen_tool" else sys_prompt
+                t0 = time.time()
+                result = run_agent(model, tokenizer, case, sp)
+                elapsed = time.time() - t0
+                scores = score_case(case, result)
 
-            for k, v in scores.items():
-                if isinstance(v, bool):
-                    metrics[k].append(v)
-            metrics["time"].append(elapsed)
+                for k, v in scores.items():
+                    if isinstance(v, bool):
+                        metrics[k].append(v)
+                metrics["time"].append(elapsed)
 
-            all_results.append({
-                "model": mname, "case_id": case["id"], "category": case["category"],
-                **scores, "tool_calls": result["tool_calls"],
-                "final_answer": (result.get("final_answer") or "")[:200],
-            })
+                all_results.append({
+                    "model": mname, "case_id": case["id"], "category": case["category"],
+                    **scores, "tool_calls": result["tool_calls"],
+                    "final_answer": (result.get("final_answer") or "")[:200],
+                })
 
-            if (i + 1) % 50 == 0:
-                passed = sum(metrics["passed"])
-                print(f"  {i+1}/{len(cases)} | pass: {passed}/{i+1} ({passed/(i+1):.0%})")
-            torch.cuda.empty_cache()
+                if (i + 1) % 50 == 0:
+                    passed = sum(metrics["passed"])
+                    print(f"  {i+1}/{len(cases)} | pass: {passed}/{i+1} ({passed/(i+1):.0%})")
+                torch.cuda.empty_cache()
 
-        n = len(cases)
-        print(f"\n{label} Results (n={n}):")
-        for k in ["passed", "tool_name_ok", "tool_args_ok", "answer_contains_ok",
-                   "answer_not_contains_ok", "no_obs_hall", "no_tool_when_unnecessary"]:
-            if k in metrics:
-                print(f"  {k}: {sum(metrics[k])/n:.0%}")
+            n = len(cases)
+            print(f"\n{label} Results (n={n}):")
+            for k in ["passed", "tool_name_ok", "tool_args_ok", "answer_contains_ok",
+                       "answer_not_contains_ok", "no_obs_hall", "no_tool_when_unnecessary"]:
+                if k in metrics:
+                    print(f"  {k}: {sum(metrics[k])/n:.0%}")
 
         for cat in ["single_tool","multi_tool","error_recovery","no_tool","ambiguous_args","unseen_tool"]:
             cat_results = [r for r in all_results if r["model"] == mname and r["category"] == cat]
