@@ -163,7 +163,7 @@ def main():
         swanlab.init(
             project="react-finetune",
             experiment_name=exp_name,
-            mode="disabled" if not is_main else "local",
+            mode="disabled" if not is_main else "cloud",
             config={
                 "model": cfg["model"]["name"],
                 "lora_r": cfg["lora"]["r"],
