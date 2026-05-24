@@ -316,6 +316,7 @@ def main():
         greater_is_better=train_cfg["greater_is_better"],
         dataloader_num_workers=train_cfg["dataloader_num_workers"],
         remove_unused_columns=train_cfg["remove_unused_columns"],
+        fsdp=train_cfg["fsdp"],
         report_to="none",
         run_name=full_run_name,
         seed=seed,
