@@ -330,7 +330,6 @@ def main():
     # DDP + QLoRA + gradient checkpointing: need static graph
     if n_gpus > 1 and not deepspeed_config:
         ta_kwargs["ddp_find_unused_parameters"] = False
-        ta_kwargs["fsdp"] = None  # ensure not conflicting
 
     training_args = TrainingArguments(**ta_kwargs)
 
