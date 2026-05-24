@@ -44,7 +44,7 @@ def messages_to_text(messages: list[dict]) -> str:
         elif role == "assistant":
             parts.append(f"<|im_start|>assistant\n{content}<|im_end|>")
         elif role == "tool":
-            parts.append(f"<|im_start|>user\nzzarella\n{content}\n</tool><|im_end|>")
+            parts.append(f"<|im_start|>tool\n{content}<|im_end|>")
     return "\n".join(parts)
 
 
@@ -112,7 +112,7 @@ def tokenize_messages_with_mask(messages, tokenizer, max_len):
         elif role == "user":
             add(f"<|im_start|>user\n{content}<|im_end|>", train=False)
         elif role == "tool":
-            add(f"<|im_start|>user\nzzarella\n{content}\n</tool><|im_end|>", train=False)
+            add(f"<|im_start|>tool\n{content}<|im_end|>", train=False)
         elif role == "assistant":
             add("<|im_start|>assistant\n", train=False)
             add(content, train=True)

@@ -97,7 +97,7 @@ ReAct-Qlora/
 │
 ├── outputs/
 │   ├── react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000/  # v1 (full-text SFT)
-│   ├── test_2x4090_20260524_1015/checkpoint-1000/             # v2 (masked SFT) ★ BEST
+│   ├── test_2x4090_20260524_1015/checkpoint-1000/             # v2 (masked SFT, current checkpoint)
 │   ├── test_v3_notool_errrec_20260524_1633/final_lora/        # v3 (no_tool+errrec, regressed)
 │   ├── test_v4_errrec_20260524_1926/final_lora/               # v4 (errrec only, running)
 │   └── eval_*_results.json                                     # Eval outputs
@@ -110,12 +110,14 @@ ReAct-Qlora/
 
 ## Training Runs Summary
 
-| Run | Train Data | Samples | Epochs | Steps | Train Loss | Eval Loss | Notes |
-|-----|-----------|---------|--------|-------|-----------|-----------|-------|
-| v1 | train.jsonl | 8,640 | 2 | 1,080 | - | ~0.10 | Full-text SFT. From May 8. |
-| v2 | train.jsonl | 8,640 | 2 | 1,080 | 0.158 | 0.099 | Masked SFT (assistant-only loss). **Current best.** |
-| v3 | train_v3.jsonl | 10,677 | 2 | 1,334 | 0.157 | 0.099 | v2 data + 2,000 no_tool + 37 error_recovery. **Regressed on tool tasks.** |
-| v4 | train_v4.jsonl | 9,190 | 2 | 1,148 | 0.161 | - | v2 data + 550 error_recovery. **Running.** |
+| Run | Git Commit | Train File | Epochs | Steps | Train Loss | Masked | Chat Format | Notes |
+|-----|-----------|-----------|--------|-------|-----------|--------|-------------|-------|
+| v1 | ~May 8 | train.jsonl (8,640) | 2 | 1,080 | - | No | custom | Full-text SFT. |
+| v2 | da6d910 | train.jsonl (8,640) | 2 | 1,080 | 0.158 | Yes | custom | Masked SFT. Current checkpoint. |
+| v3 | 07b99bd | train_v3.jsonl (10,677) | 2 | 1,334 | 0.157 | Yes | custom | +no_tool +errrec. Regressed. |
+| v4 | a1b0b30 | train_v4.jsonl (9,190) | 2 | 1,148 | 0.161 | Yes | custom | +errrec only. Pending. |
+
+> **IMPORTANT — Chat format note (v1-v4):** v1 through v4 were trained with a custom tool message format (`<|im_start|>user\nzzarella\n...`) instead of Qwen2.5's native `<|im_start|>tool\n...`. This creates a format mismatch between training and eval (which uses `tokenizer.apply_chat_template()`). **All v1-v4 results should be re-evaluated after fix or footnoted.** Fixed in commit `TODO` — v5 will use standard `<|im_start|>tool` format.
 
 ### Training Commands Used
 
@@ -207,12 +209,12 @@ Each sample contains multi-turn ReAct trajectories: system prompt → user quest
 
 ### v1 vs v2 Comparison (200 cases)
 
-| Model | Pass | Tool Name | Tool Args | Answer | Hallucination | No Tool Unnec |
+| Model | Pass | Tool Name | Tool Args | Answer | No Obs Hall ↑ | No Tool Unnec |
 |-------|------|-----------|-----------|--------|---------------|----------------|
 | base_zero | 11% | 26% | 98% | 38% | 100% | 100% |
 | base_fewshot | 8% | 23% | 99% | 36% | 40% | 100% |
 | ft_v1 (full-text SFT) | 36% | 86% | 76% | 62% | 100% | 82% |
-| ft_v2 (masked SFT) ★ | **36%** | **86%** | **76%** | **63%** | 100% | 82% |
+| ft_v2 (masked, current) | **36%** | **86%** | **76%** | **63%** | 100% | 82% |
 
 ### By Category (v1 vs v2)
 
@@ -246,7 +248,7 @@ Each sample contains multi-turn ReAct trajectories: system prompt → user quest
 
 ## Key Findings
 
-1. **v1 ≈ v2**: Assistant-only loss provides no significant benefit over full-text SFT. Both achieve 36% overall. v2 chosen as best for marginally better error_recovery (5% vs 2%).
+1. **v1 ≈ v2 (tied at 36%)**: Assistant-only loss provides no significant benefit over full-text SFT. v2 is selected as current checkpoint due to cleaner objective (assistant-only loss prevents format tokens from interfering with learning) and slight error-recovery gain (5% vs 2%), but **its aggregate score is tied with v1**.
 
 2. **FT massively improves tool usage**: Tool name accuracy jumps from 26% → 86%. Single-tool from 0% → 74%. Multi-tool from 0% → 56%.
 
@@ -280,9 +282,10 @@ Each sample contains multi-turn ReAct trajectories: system prompt → user quest
 
 ## Current State & Next Steps
 
-### Current Best: v2
-- Checkpoint: `outputs/test_2x4090_20260524_1015/checkpoint-1000`
-- 36% pass rate, 86% tool name, 74% single_tool, 56% multi_tool
+### Current Checkpoint: v2
+- Path: `outputs/test_2x4090_20260524_1015/checkpoint-1000`
+- 36% pass, 86% tool name, 74% single_tool (tied with v1 at 36%)
+- Selected for cleaner objective (assistant-only loss) and marginal error-recovery edge
 
 ### Pending
 - **v4 eval**: error_recovery-focused training (550 error recovery samples mixed with 8,640 original). Expected: error_recovery improvement without tool degradation.

@@ -78,12 +78,10 @@ SYS_FEWSHOT = SYS_V1 + """
 Examples:
 User: 北京天气？
 Assistant: Thought: 查天气 Action: get_weather(city="北京")
-Observation: {"temperature":22,"condition":"晴"}
 Assistant: Thought: 已获取 Final Answer: 北京晴，22°C
 
 User: 苹果股价？
 Assistant: Thought: 代码AAPL Action: get_stock_price(symbol="AAPL")
-Observation: {"price":185.5,"change_pct":2.3}
 Assistant: Thought: 已获取 Final Answer: AAPL $185.5，涨2.3%"""
 
 def run_agent(model, tokenizer, case: dict, system_prompt: str, max_turns: int = 6) -> dict:
