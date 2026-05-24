@@ -224,9 +224,6 @@ def main():
     for mname in model_names:
         if mname not in all_models:
             continue
-        if mname.startswith("ft_") and mname not in adapter_names:
-            print(f"Skipping {mname}: adapter checkpoint not found")
-            continue
         sys_prompt, label = all_models[mname]
 
         # Base evals: temporarily disable all adapters (PEFT context manager)
