@@ -19,7 +19,7 @@ Remote:      autodl container, connect via SSH
 ### Remote Server Setup
 ```bash
 ssh -p 33346 root@connect.westb.seetacloud.com
-# password: iEVnDaJ8i6uf
+# password: <ssh_password>
 
 # After login:
 cd /root/autodl-tmp && source react_env/bin/activate && cd ReAct-Qlora
