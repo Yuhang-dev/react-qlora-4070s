@@ -131,16 +131,16 @@ def score_case(case: dict, result: dict) -> dict:
     got_names = [tc[0] for tc in result["tool_calls"]]  # extract name from (name, params) tuples
 
     tool_name_ok = expected_names == got_names if expected_names else True
-    tool_args_ok = True
-    if expected_names:
+    # tool_args_ok requires tool_name_ok first; if names don't match, args can't be right
+    tool_args_ok = tool_name_ok
+    if tool_args_ok and expected_names:
         for i, tc in enumerate(case["expected_tool_calls"]):
-            if i < len(result["tool_calls"]):
-                _, params = result["tool_calls"][i]  # use stored params directly
-                expected_args = tc.get("args", {})
-                for k, v in expected_args.items():
-                    if k not in params or str(params[k]) != str(v):
-                        tool_args_ok = False
-                        break
+            _, params = result["tool_calls"][i]  # use stored params directly
+            expected_args = tc.get("args", {})
+            for k, v in expected_args.items():
+                if k not in params or str(params[k]) != str(v):
+                    tool_args_ok = False
+                    break
 
     ans = result.get("final_answer") or ""
     contains_ok = check_must_contain(ans, case["final_answer_must_contain"])

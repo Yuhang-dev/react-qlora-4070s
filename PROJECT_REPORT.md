@@ -116,13 +116,14 @@ ReAct-Qlora/
 | v2 | da6d910 | train.jsonl (8,640) | 2 | 1,080 | 0.158 | Yes | custom | Masked SFT. Current checkpoint. |
 | v3 | 07b99bd | train_v3.jsonl (10,677) | 2 | 1,334 | 0.157 | Yes | custom | +no_tool +errrec. Regressed. |
 | v4 | a1b0b30 | train_v4.jsonl (9,190) | 2 | 1,148 | 0.161 | Yes | custom | +errrec only. Pending. |
+| v5 | - | train.jsonl (8,640) | 2 | 1,080 | - | Yes | **native** | Original data + native tool role. Isolates format fix effect. |
 
-> **IMPORTANT — Chat format note (v1-v4):** v1 through v4 were trained with a custom tool message format (`<|im_start|>user\nzzarella\n...`) instead of Qwen2.5's native `<|im_start|>tool\n...`. This creates a format mismatch between training and eval (which uses `tokenizer.apply_chat_template()`). **All v1-v4 results should be re-evaluated after fix or footnoted.** Fixed in commit `TODO` — v5 will use standard `<|im_start|>tool` format.
+> **IMPORTANT — Chat format note (v1-v4):** v1-v4 were trained with a custom tool message format (`<|im_start|>user\nzzarella\n...`) instead of Qwen2.5's native `<|im_start|>tool\n...`. This creates a format mismatch between training and eval (which uses `tokenizer.apply_chat_template()`). **All v1-v4 results should be footnoted as affected by this mismatch.** Fixed in commit `349bc1e` — v5 uses standard `<|im_start|>tool` format.
 
 ### Training Commands Used
 
 ```bash
-# v2 (Best model):
+# v2 (current checkpoint, tied with v1):
 torchrun --nproc_per_node=2 scripts/04_train.py \
     --experiment_name test_2x4090 \
     --pretokenized --mask_observation \
@@ -256,7 +257,7 @@ Each sample contains multi-turn ReAct trajectories: system prompt → user quest
 
 4. **v3 data-mixing degrades tool performance**: Adding non-tool samples diluted core tool-using capability (multi_tool: 56%→42%). The gain in no_tool (5%→10%) didn't compensate.
 
-5. **few-shot actively harmful**: Examples with "Observation:" format cause 59% hallucination (no_obs_hall: 40%).
+5. **few-shot actively harmful (previous prompt)**: The old few-shot prompt included explicit "Observation:" lines which caused 59% hallucination rate. Fixed in commit `349bc1e` by removing Observation from examples. Few-shot baseline should be re-evaluated.
 
 6. **Error recovery marginally improved**: v4 adds 550 error-recovery samples to original 8,640 without dilution. Results pending.
 
@@ -288,11 +289,11 @@ Each sample contains multi-turn ReAct trajectories: system prompt → user quest
 - Selected for cleaner objective (assistant-only loss) and marginal error-recovery edge
 
 ### Pending
-- **v4 eval**: error_recovery-focused training (550 error recovery samples mixed with 8,640 original). Expected: error_recovery improvement without tool degradation.
-- **v5 plan**: If v4 helps, try balanced no_tool approach (fewer no_tool samples, ~5% ratio) to avoid dilution.
+- **v5 eval**: Retrain original 8,640 samples with native Qwen tool role format only. Purpose: isolate chat-template alignment effect before adding error_recovery/no_tool data. Compare v5 vs v2 to determine whether the 36% ceiling was due to format mismatch or data distribution.
+- **v4 eval**: Error-recovery-focused training (550 samples). Affected by old format — skip and redo with native format after v5 if error_recovery improvement is needed.
 
 ### Remaining Weaknesses
 1. **no_tool**: Model calls tools for everything (0-5%). Needs careful data mixing to avoid diluting tool ability.
 2. **error_recovery**: Best is 5%. Needs more diverse error trajectories. v4 testing this.
 3. **Gradio demo**: `src/demo/app.py` still uses simulated trajectory. Wire real model inference.
-4. **Chat template alignment**: Training uses custom format; eval uses `apply_chat_template()`. Unify for consistency.
+4. **Chat template alignment**: Fixed in v5 (commit `349bc1e`); v1-v4 remain affected by historical mismatch and should be footnoted.
