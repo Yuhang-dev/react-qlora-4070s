@@ -90,7 +90,10 @@ class SwanLabCallback(TrainerCallback):
         if logs:
             metrics = {k: v for k, v in logs.items() if isinstance(v, (int, float))}
             if metrics:
-                swanlab.log(metrics, step=state.global_step)
+                try:
+                    swanlab.log(metrics, step=state.global_step)
+                except Exception:
+                    pass
 
 
 def tokenize_messages_with_mask(messages, tokenizer, max_len):

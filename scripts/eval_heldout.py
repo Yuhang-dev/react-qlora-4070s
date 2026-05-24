@@ -166,6 +166,8 @@ def main():
     parser = argparse.ArgumentParser(description="Held-out ReAct evaluation")
     parser.add_argument("--models", type=str, default="all",
                         help="Comma-separated: base_zero,base_fewshot,ft_v1,ft_v2 or 'all'")
+    parser.add_argument("--v1_checkpoint", type=str,
+                        default="outputs/react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000")
     parser.add_argument("--v2_checkpoint", type=str, default=None,
                         help="Path to FT_v2_masked checkpoint (required if ft_v2 selected)")
     parser.add_argument("--cases", type=str, default="data/eval/heldout_cases.json")
@@ -187,33 +189,47 @@ def main():
     )
     FastLanguageModel.for_inference(model)
 
-    ft_v1_model = PeftModel.from_pretrained(
-        model, "outputs/react-qwen2.5-7b-qlora_20260508_1810/checkpoint-1000",
-    )
-    FastLanguageModel.for_inference(ft_v1_model)
+    # Wrap base model into PeftModel with named adapters (avoids in-place nesting)
+    adapter_names = set()
+    if "ft_v1" in model_names and Path(args.v1_checkpoint).exists():
+        adapter_names.add("ft_v1")
+    if "ft_v2" in model_names and args.v2_checkpoint and Path(args.v2_checkpoint).exists():
+        adapter_names.add("ft_v2")
 
-    ft_v2_model = None
-    if "ft_v2" in model_names:
-        if not args.v2_checkpoint:
-            print("Warning: --v2_checkpoint required for FT_v2, skipping")
-        elif Path(args.v2_checkpoint).exists():
-            ft_v2_model = PeftModel.from_pretrained(model, args.v2_checkpoint)
-            FastLanguageModel.for_inference(ft_v2_model)
-            print(f"FT_v2 loaded from {args.v2_checkpoint}")
+    if adapter_names:
+        first = sorted(adapter_names)[0]
+        first_path = args.v1_checkpoint if first == "ft_v1" else args.v2_checkpoint
+        model = PeftModel.from_pretrained(model, first_path, adapter_name=first)
+        FastLanguageModel.for_inference(model)
+        print(f"Loaded {first} adapter from {first_path}")
+
+        for name in sorted(adapter_names):
+            if name == first:
+                continue
+            path = args.v1_checkpoint if name == "ft_v1" else args.v2_checkpoint
+            model.load_adapter(path, adapter_name=name)
+            print(f"Loaded {name} adapter from {path}")
 
     all_models = {
-        "base_zero":    (model, SYS_V1, "Base zero-shot"),
-        "base_fewshot": (model, SYS_FEWSHOT, "Base few-shot"),
-        "ft_v1_full":   (ft_v1_model, SYS_V1, "FT v1 (full-text SFT)"),
+        "base_zero":    (SYS_V1, "Base zero-shot"),
+        "base_fewshot": (SYS_FEWSHOT, "Base few-shot"),
+        "ft_v1":        (SYS_V1, "FT v1 (full-text SFT)"),
+        "ft_v2":        (SYS_V1, "FT v2 (assistant-only loss)"),
     }
-    if ft_v2_model:
-        all_models["ft_v2_masked"] = (ft_v2_model, SYS_V1, "FT v2 (assistant-only loss)")
 
     all_results = []
     for mname in model_names:
         if mname not in all_models:
             continue
-        mdl, sys_prompt, label = all_models[mname]
+        sys_prompt, label = all_models[mname]
+
+        # Switch to correct adapter before evaluation
+        if mname in ("base_zero", "base_fewshot"):
+            model.disable_adapters()
+        else:
+            model.enable_adapters()
+            model.set_adapter(mname)
+
         print(f"\n{'='*50}")
         print(f"Model: {label} ({mname})")
         print(f"{'='*50}")
@@ -222,7 +238,7 @@ def main():
         for i, case in enumerate(cases):
             sp = SYS_V2 if case["category"] == "unseen_tool" else sys_prompt
             t0 = time.time()
-            result = run_agent(mdl, tokenizer, case, sp)
+            result = run_agent(model, tokenizer, case, sp)
             elapsed = time.time() - t0
             scores = score_case(case, result)
 
