@@ -168,7 +168,16 @@ def main():
                              "Example: ft_v1:outputs/xxx/ckpt-1000,ft_v2:outputs/yyy/ckpt-1000")
     parser.add_argument("--cases", type=str, default="data/eval/heldout_cases.json")
     parser.add_argument("--output", type=str, default="outputs/eval_heldout_results.json")
+    parser.add_argument("--num_shards", type=int, default=1,
+                        help="Total number of case shards for data-parallel evaluation")
+    parser.add_argument("--shard_index", type=int, default=0,
+                        help="This worker's shard index in [0, num_shards)")
     args = parser.parse_args()
+
+    if args.num_shards < 1:
+        raise ValueError("--num_shards must be >= 1")
+    if args.shard_index < 0 or args.shard_index >= args.num_shards:
+        raise ValueError("--shard_index must satisfy 0 <= shard_index < num_shards")
 
     # Parse checkpoint map from --checkpoints
     ckpt_map = {}
@@ -180,7 +189,13 @@ def main():
                 ckpt_map[name.strip()] = path.strip()
 
     with open(args.cases, encoding="utf-8") as f:
-        cases = json.load(f)
+        all_cases = json.load(f)
+    cases = all_cases[args.shard_index::args.num_shards]
+    if args.num_shards > 1:
+        print(
+            f"Shard {args.shard_index}/{args.num_shards}: "
+            f"{len(cases)} of {len(all_cases)} cases"
+        )
     print(f"Test cases: {len(cases)}")
     for cat in ["single_tool","multi_tool","error_recovery","no_tool","ambiguous_args","unseen_tool"]:
         n = sum(1 for c in cases if c["category"] == cat)

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd /root/autodl-tmp/ReAct-Qlora
+source /root/autodl-tmp/react_env/bin/activate
+
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+
+CASES=${CASES:-data/eval/heldout_cases_600.json}
+MODELS=${MODELS:-ft_v2,ft_v6,ft_v7}
+CHECKPOINTS=${CHECKPOINTS:-ft_v2:outputs/test_2x4090_20260524_1015/checkpoint-1000,ft_v6:outputs/test_v6_errrec_notool_20260524_2223/final_lora,ft_v7:outputs/test_v7_targeted_20260525_0050/final_lora}
+SHARD_DIR=${SHARD_DIR:-outputs/eval_600_v2_v6_v7_shards}
+MERGED_OUTPUT=${MERGED_OUTPUT:-outputs/eval_600_v2_v6_v7_results.json}
+
+mkdir -p "$SHARD_DIR"
+
+CUDA_VISIBLE_DEVICES=0 python scripts/eval_heldout.py \
+  --models "$MODELS" \
+  --checkpoints "$CHECKPOINTS" \
+  --cases "$CASES" \
+  --num_shards 2 \
+  --shard_index 0 \
+  --output "$SHARD_DIR/shard_0.json" \
+  > "$SHARD_DIR/shard_0.log" 2>&1 &
+PID0=$!
+
+CUDA_VISIBLE_DEVICES=1 python scripts/eval_heldout.py \
+  --models "$MODELS" \
+  --checkpoints "$CHECKPOINTS" \
+  --cases "$CASES" \
+  --num_shards 2 \
+  --shard_index 1 \
+  --output "$SHARD_DIR/shard_1.json" \
+  > "$SHARD_DIR/shard_1.log" 2>&1 &
+PID1=$!
+
+echo "Started shard workers: GPU0 pid=$PID0, GPU1 pid=$PID1"
+
+wait "$PID0"
+wait "$PID1"
+
+python scripts/merge_eval_shards.py \
+  --shard_dir "$SHARD_DIR" \
+  --output "$MERGED_OUTPUT" \
+  --expected_cases 600 \
+  --expected_models 3 \
+  | tee "$SHARD_DIR/merge.log"
