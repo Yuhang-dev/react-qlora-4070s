@@ -1,400 +1,681 @@
-"""Gradio interactive demo for ReAct agent with trajectory visualization."""
+"""Remote 4070S Gradio demo for v2/v7 ReAct QLoRA comparison.
 
+The production path loads one 4-bit Qwen2.5-7B-Instruct base model and attaches
+two LoRA adapters. v2/v7 are run sequentially with set_adapter(), which keeps
+VRAM usage suitable for a single 12GB 4070S. A scripted mock fallback is kept so
+the UI still works if CUDA or 4-bit dependencies are unavailable.
+"""
+
+from __future__ import annotations
+
+import ast
+import html
 import json
+import operator
+import os
 import re
 import time
+from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 import gradio as gr
 
-# ── Tool definitions for demo ───────────────────────────
-DEMO_TOOLS = {
-    "get_weather": {
-        "description": "Get current weather for a city",
-        "parameters": {"city": "str", "date": "str = 'today'"},
-    },
-    "search_web": {
-        "description": "Search the web for information",
-        "parameters": {"query": "str", "num_results": "int = 5"},
-    },
-    "get_stock_price": {
-        "description": "Get current stock price",
-        "parameters": {"symbol": "str"},
-    },
-    "calculate": {
-        "description": "Evaluate a mathematical expression",
-        "parameters": {"expression": "str"},
-    },
-    "get_time": {
-        "description": "Get current local time for a city",
-        "parameters": {"city": "str"},
-    },
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE_MODEL_NAME = "unsloth/Qwen2.5-7B-Instruct-bnb-4bit"
+V2_LORA_PATH = ROOT / "outputs" / "demo_weights" / "v2_baseline_checkpoint1000_lora"
+V7_LORA_PATH = ROOT / "outputs" / "demo_weights" / "v7_targeted_final_lora"
+
+ADAPTER_V2 = "v2"
+ADAPTER_V7 = "v7"
+TRACK_V2_V7 = "v2 vs v7"
+TRACK_BASE_V7 = "base vs v7"
+
+EVAL_SUMMARY = {
+    "v2": {"pass": "34.0%", "single": "35/50", "multi": "27/50", "err": "0/40", "no_tool": "1/20"},
+    "v6": {"pass": "35.0%", "single": "35/50", "multi": "27/50", "err": "0/40", "no_tool": "1/20"},
+    "v7": {"pass": "43.0%", "single": "35/50", "multi": "32/50", "err": "10/40", "no_tool": "0/20"},
 }
 
-# ── Mock tool implementations for demo ──────────────────
-def mock_tool_call(tool_name: str, **params) -> str:
-    """Simulate tool execution for demo purposes."""
-    import random
+SYSTEM_PROMPT = """You are a helpful ReAct assistant with access to tools.
 
+Tools:
+- get_weather(city="city", date="today")
+- get_stock_price(symbol="symbol")
+- search_web(query="query", num_results="3")
+- calculate(expression="expression")
+- get_time(city="city")
+
+Reply with exactly one of these formats:
+Thought: <reasoning>
+Action: <tool_name(param="value")>
+
+Thought: <reasoning>
+Final Answer: <answer>
+
+Important rules:
+- Use a tool only when external or computed information is needed.
+- If a tool returns an error, explain the limitation or recover with one appropriate next step.
+- Do not invent Observation text. Tool observations are provided separately."""
+
+DEMO_TOOLS = {
+    "get_weather": "Mock weather lookup.",
+    "get_stock_price": "Mock stock quote lookup.",
+    "search_web": "Mock web search snippets.",
+    "calculate": "Safe arithmetic evaluator.",
+    "get_time": "Mock local time lookup.",
+}
+
+_MODEL: Any = None
+_TOKENIZER: Any = None
+
+
+def _json(data: dict[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False)
+
+
+def _stable_number(text: str, low: int, high: int) -> int:
+    span = high - low + 1
+    return low + sum(text.encode("utf-8")) % span
+
+
+def _safe_calculate(expression: str) -> dict[str, Any]:
+    allowed_binops = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.Pow: operator.pow,
+        ast.Mod: operator.mod,
+    }
+    allowed_unary = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+    def eval_node(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return eval_node(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in allowed_binops:
+            return allowed_binops[type(node.op)](eval_node(node.left), eval_node(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in allowed_unary:
+            return allowed_unary[type(node.op)](eval_node(node.operand))
+        raise ValueError("unsupported expression")
+
+    try:
+        return {"result": eval_node(ast.parse(expression, mode="eval"))}
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+def mock_tool_call(tool_name: str, params: dict[str, str]) -> str:
+    """Execute local deterministic mock tools. No live external API is called."""
     if tool_name == "get_weather":
-        conditions = ["晴天", "多云", "小雨", "阴天", "晴朗"]
-        temps = list(range(15, 35))
-        city = params.get("city", "未知城市")
-        return json.dumps({
-            "city": city,
-            "temperature": random.choice(temps),
-            "condition": random.choice(conditions),
-            "humidity": random.randint(30, 90),
-        }, ensure_ascii=False)
+        city = params.get("city", "北京")
+        conditions = ["晴", "多云", "小雨", "阴"]
+        return _json(
+            {
+                "mock": True,
+                "city": city,
+                "temperature": _stable_number(city, 12, 33),
+                "condition": conditions[_stable_number(city, 0, len(conditions) - 1)],
+                "humidity": _stable_number(city + "humidity", 35, 85),
+            }
+        )
+
+    if tool_name == "get_stock_price":
+        symbol = params.get("symbol", "AAPL").upper()
+        return _json(
+            {
+                "mock": True,
+                "symbol": symbol,
+                "price": round(80 + _stable_number(symbol, 0, 420) + 0.37, 2),
+                "change_pct": round(_stable_number(symbol + "change", -45, 45) / 10, 1),
+            }
+        )
 
     if tool_name == "search_web":
         query = params.get("query", "")
-        return json.dumps({
-            "results": [
-                {"title": f"{query} - 维基百科", "snippet": f"关于 {query} 的详细百科条目...", "url": "https://wiki.example.com"},
-                {"title": f"{query} 最新新闻", "snippet": f"{query} 相关的最新报道...", "url": "https://news.example.com"},
-                {"title": f"{query} 官方文档", "snippet": f"{query} 的官方文档和教程...", "url": "https://docs.example.com"},
-            ]
-        }, ensure_ascii=False)
-
-    if tool_name == "get_stock_price":
-        symbol = params.get("symbol", "AAPL")
-        return json.dumps({"symbol": symbol, "price": round(random.uniform(100, 500), 2), "change_pct": round(random.uniform(-5, 5), 2)})
+        return _json(
+            {
+                "mock": True,
+                "results": [
+                    {"title": f"{query} overview", "snippet": f"Mock summary for {query}."},
+                    {"title": f"{query} recent context", "snippet": f"Mock recent context for {query}."},
+                    {"title": f"{query} reference", "snippet": f"Mock reference material for {query}."},
+                ],
+            }
+        )
 
     if tool_name == "calculate":
-        try:
-            result = eval(params.get("expression", "0"), {"__builtins__": {}}, {})
-            return json.dumps({"result": result})
-        except Exception as e:
-            return json.dumps({"error": str(e)})
+        result = _safe_calculate(params.get("expression", "0"))
+        result["mock"] = True
+        return _json(result)
 
     if tool_name == "get_time":
         city = params.get("city", "北京")
-        return json.dumps({"city": city, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "timezone": "UTC+8"})
+        return _json(
+            {
+                "mock": True,
+                "city": city,
+                "time": f"{_stable_number(city, 0, 23):02d}:{_stable_number(city + 'm', 0, 59):02d}",
+                "timezone": "demo-local",
+            }
+        )
 
-    return json.dumps({"error": f"Unknown tool: {tool_name}"})
+    return _json({"mock": True, "error": f"unknown tool: {tool_name}"})
 
 
-# ── HTML component builders ─────────────────────────────
-def build_trajectory_html(messages: list[dict]) -> str:
-    """Convert a list of ChatML messages into a styled HTML trajectory view."""
-    html = '<div style="font-family: monospace; max-width: 800px; margin: 0 auto;">'
+def parse_action(text: str) -> tuple[str, dict[str, str]] | None:
+    match = re.search(r"Action:\s*(\w+)\(([^)]*)\)", text, flags=re.DOTALL)
+    if not match:
+        return None
+    params: dict[str, str] = {}
+    for param_match in re.finditer(r'(\w+)\s*=\s*"([^"]*)"', match.group(2)):
+        params[param_match.group(1)] = param_match.group(2)
+    return match.group(1), params
 
-    for msg in messages:
-        role = msg["role"]
-        content = msg["content"]
 
+def extract_final(text: str) -> str | None:
+    match = re.search(r"Final Answer:\s*(.+)$", text, flags=re.DOTALL)
+    return match.group(1).strip() if match else None
+
+
+def load_dual_model() -> tuple[Any, Any]:
+    """Load one base model and attach v2/v7 adapters."""
+    global _MODEL, _TOKENIZER
+    if _MODEL is not None and _TOKENIZER is not None:
+        return _MODEL, _TOKENIZER
+    if not V2_LORA_PATH.exists():
+        raise FileNotFoundError(f"Missing v2 LoRA path: {V2_LORA_PATH}")
+    if not V7_LORA_PATH.exists():
+        raise FileNotFoundError(f"Missing v7 LoRA path: {V7_LORA_PATH}")
+
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+    from peft import PeftModel
+    from unsloth import FastLanguageModel
+
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        BASE_MODEL_NAME,
+        max_seq_length=2048,
+        dtype=None,
+        load_in_4bit=True,
+    )
+    model = PeftModel.from_pretrained(model, str(V2_LORA_PATH), adapter_name=ADAPTER_V2)
+    model.load_adapter(str(V7_LORA_PATH), adapter_name=ADAPTER_V7)
+    FastLanguageModel.for_inference(model)
+
+    _MODEL, _TOKENIZER = model, tokenizer
+    return model, tokenizer
+
+
+def generate_turn(
+    conversation: list[dict[str, str]],
+    adapter_name: str | None,
+    temperature: float,
+    max_new_tokens: int,
+) -> str:
+    import torch
+
+    model, tokenizer = load_dual_model()
+    prompt = tokenizer.apply_chat_template(conversation, tokenize=False, add_generation_prompt=True)
+    inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
+    ctx = model.disable_adapter() if adapter_name is None else nullcontext()
+    with ctx:
+        if adapter_name is not None:
+            model.set_adapter(adapter_name)
+        with torch.no_grad():
+            output = model.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=0.9,
+                do_sample=True,
+                pad_token_id=tokenizer.pad_token_id,
+            )
+    return tokenizer.decode(output[0][inputs.input_ids.shape[1] :], skip_special_tokens=True).strip()
+
+
+def run_real_agent(
+    user_query: str,
+    adapter_name: str | None,
+    temperature: float,
+    max_turns: int,
+    max_new_tokens: int,
+) -> tuple[list[dict[str, str]], bool]:
+    conversation = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_query}]
+    display_messages = [{"role": "user", "content": user_query}]
+
+    for _ in range(max_turns):
+        raw = generate_turn(conversation, adapter_name, temperature, max_new_tokens)
+        conversation.append({"role": "assistant", "content": raw})
+        display_messages.append({"role": "assistant", "content": raw})
+
+        if extract_final(raw):
+            return display_messages, True
+
+        action = parse_action(raw)
+        if action is None:
+            display_messages.append({"role": "status", "content": "Stopped: no parseable Action or Final Answer."})
+            return display_messages, False
+
+        tool_name, params = action
+        observation = mock_tool_call(tool_name, params)
+        conversation.append({"role": "tool", "content": observation})
+        display_messages.append({"role": "tool", "content": observation})
+
+    display_messages.append({"role": "status", "content": f"Stopped after {max_turns} turns."})
+    return display_messages, False
+
+
+def _city_from_query(query: str) -> str:
+    match = re.search(r"(北京|上海|深圳|杭州|广州|成都|东京|纽约|伦敦|Paris|London|Tokyo)", query, re.I)
+    return match.group(1) if match else "北京"
+
+
+def _symbol_from_query(query: str) -> str:
+    match = re.search(r"\b[A-Z]{2,5}\b", query)
+    return match.group(0) if match else "AAPL"
+
+
+def scripted_agent(user_query: str, profile: str) -> tuple[list[dict[str, str]], bool]:
+    """Fallback trajectories that are clearly marked as scripted."""
+    q = user_query.strip()
+    messages = [{"role": "user", "content": q}]
+
+    if profile == "base":
+        messages.append(
+            {
+                "role": "assistant",
+                "content": (
+                    "Thought: Scripted fallback for the base track. The unfine-tuned model is expected to be less reliable at ReAct formatting.\n"
+                    "Final Answer: This fallback does not claim base-model capability; load the real model for a live comparison."
+                ),
+            }
+        )
+        return messages, True
+
+    if re.search(r"不存在|未知城市|火星|invalid|错误", q, re.I):
+        city = "不存在的城市"
+        messages.append({"role": "assistant", "content": f"Thought: 用户给出的地点可能无效，我先尝试查询天气。\nAction: get_weather(city=\"{city}\")"})
+        messages.append({"role": "tool", "content": _json({"mock": True, "error": "city not found"})})
+        if profile == ADAPTER_V7:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": (
+                        "Thought: 工具返回 city not found，继续调用其他工具不能可靠补全天气。\n"
+                        "Final Answer: 我无法查询这个地点的天气，因为工具返回城市不存在或无法识别。请提供明确城市后再试。"
+                    ),
+                }
+            )
+            return messages, True
+        messages.append({"role": "assistant", "content": f"Thought: 我尝试搜索这个地点。\nAction: search_web(query=\"{city} 天气\")"})
+        messages.append({"role": "tool", "content": mock_tool_call("search_web", {"query": f"{city} 天气"})})
+        messages.append(
+            {
+                "role": "assistant",
+                "content": (
+                    "Thought: 这是 v2 风格的 scripted fallback：错误后倾向额外 fallback call。\n"
+                    "Final Answer: 没有找到可靠天气信息。"
+                ),
+            }
+        )
+        return messages, True
+
+    if re.search(r"天气|weather", q, re.I) and re.search(r"时间|几点|time", q, re.I):
+        city = _city_from_query(q)
+        messages.append({"role": "assistant", "content": f"Thought: 需要天气和时间两个信息，先查天气。\nAction: get_weather(city=\"{city}\")"})
+        messages.append({"role": "tool", "content": mock_tool_call("get_weather", {"city": city})})
+        if profile == ADAPTER_V7:
+            messages.append({"role": "assistant", "content": f"Thought: 天气已得到，还需要当地时间。\nAction: get_time(city=\"{city}\")"})
+            time_obs = mock_tool_call("get_time", {"city": city})
+            messages.append({"role": "tool", "content": time_obs})
+            weather = json.loads(messages[2]["content"])
+            time_data = json.loads(time_obs)
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": (
+                        "Thought: 两个工具结果都可用，可以合并回答。\n"
+                        f"Final Answer: {city} 当前为{weather['condition']}，约 {weather['temperature']}°C，"
+                        f"湿度 {weather['humidity']}%。演示时间为 {time_data['time']}。这些是本地 mock 结果。"
+                    ),
+                }
+            )
+            return messages, True
+        weather = json.loads(messages[2]["content"])
+        messages.append(
+            {
+                "role": "assistant",
+                "content": (
+                    "Thought: 这是 v2 风格的 scripted fallback：它完成了第一步，但漏掉了时间工具。\n"
+                    f"Final Answer: {city} 当前为{weather['condition']}，约 {weather['temperature']}°C。"
+                ),
+            }
+        )
+        return messages, True
+
+    if re.search(r"股价|股票|stock|AAPL|TSLA|MSFT|NVDA", q, re.I):
+        symbol = _symbol_from_query(q)
+        messages.append({"role": "assistant", "content": f"Thought: 用户需要股票价格，应调用股价工具。\nAction: get_stock_price(symbol=\"{symbol}\")"})
+        obs = mock_tool_call("get_stock_price", {"symbol": symbol})
+        stock = json.loads(obs)
+        messages.append({"role": "tool", "content": obs})
+        messages.append(
+            {
+                "role": "assistant",
+                "content": (
+                    "Thought: 股价工具返回了价格和涨跌幅，可以回答并注明数据来源。\n"
+                    f"Final Answer: {symbol} 的演示价格为 ${stock['price']}，涨跌幅 {stock['change_pct']}%。这是本地 mock 结果。"
+                ),
+            }
+        )
+        return messages, True
+
+    if re.search(r"\d", q) and re.search(r"计算|多少|等于|calculate|\+|\-|\*|/", q, re.I):
+        expr_match = re.search(r"[-+*/().\d\s]+", q)
+        expr = expr_match.group(0).strip() if expr_match else "1+1"
+        messages.append({"role": "assistant", "content": f"Thought: 这是算术问题，调用 calculate 得到精确结果。\nAction: calculate(expression=\"{expr}\")"})
+        obs = mock_tool_call("calculate", {"expression": expr})
+        calc = json.loads(obs)
+        messages.append({"role": "tool", "content": obs})
+        messages.append({"role": "assistant", "content": f"Thought: 计算工具已返回结果。\nFinal Answer: {expr} = {calc.get('result', calc.get('error'))}。"})
+        return messages, True
+
+    messages.append({"role": "assistant", "content": f"Thought: 这个问题可能需要外部信息，调用搜索工具。\nAction: search_web(query=\"{q}\")"})
+    messages.append({"role": "tool", "content": mock_tool_call("search_web", {"query": q})})
+    messages.append(
+        {
+            "role": "assistant",
+            "content": (
+                "Thought: 搜索工具返回了 mock 片段，可以做简短综合。\n"
+                f"Final Answer: 关于「{q}」，本地 mock 搜索返回了概览、近期背景和参考资料。"
+            ),
+        }
+    )
+    return messages, True
+
+
+def render_messages(messages: list[dict[str, str]]) -> str:
+    blocks: list[str] = ['<div class="trajectory">']
+    for message in messages:
+        role = message["role"]
+        content = message["content"]
+        escaped = html.escape(content)
         if role == "user":
-            html += f"""
-            <div style="background: #e3f2fd; border-left: 4px solid #2196f3; padding: 12px; margin: 8px 0; border-radius: 4px;">
-              <strong>👤 User</strong>
-              <p style="margin: 4px 0 0 0;">{content}</p>
-            </div>"""
-
+            blocks.append(f'<section class="msg user"><div class="label">User</div><div>{escaped}</div></section>')
         elif role == "assistant":
-            # Parse thoughts, actions, and final answers
-            parts = re.split(r"(Thought:|Action:|Final Answer:)", content)
-            body_html = ""
-            current_type = None
-
-            for part in parts:
-                part = part.strip()
-                if part == "Thought:":
-                    current_type = "thought"
-                    body_html += '<div style="background: #fff3e0; border-left: 4px solid #ff9800; padding: 10px; margin: 6px 0; border-radius: 4px;"><strong>💭 Thought</strong><br>'
-                elif part == "Action:":
-                    if current_type == "thought":
-                        body_html += "</div>"
-                    current_type = "action"
-                    body_html += '<div style="background: #e8f5e9; border-left: 4px solid #4caf50; padding: 10px; margin: 6px 0; border-radius: 4px;"><strong>🔧 Action</strong><br>'
-                elif part == "Final Answer:":
-                    if current_type:
-                        body_html += "</div>"
-                    current_type = "final"
-                    body_html += '<div style="background: #f3e5f5; border-left: 4px solid #9c27b0; padding: 10px; margin: 6px 0; border-radius: 4px;"><strong>✅ Final Answer</strong><br>'
-                elif part:
-                    if current_type == "thought":
-                        body_html += f'<span style="color: #e65100;">{part}</span><br>'
-                    elif current_type == "action":
-                        body_html += f'<code style="background: #1b5e20; color: #a5d6a7; padding: 2px 6px; border-radius: 3px;">{part}</code><br>'
-                    elif current_type == "final":
-                        body_html += f'<span style="color: #6a1b9a;">{part}</span><br>'
-
-            if current_type:
-                body_html += "</div>"
-
-            html += body_html
-
+            escaped = escaped.replace("Thought:", '<span class="tag thought">Thought</span>')
+            escaped = escaped.replace("Action:", '<span class="tag action">Action</span>')
+            escaped = escaped.replace("Final Answer:", '<span class="tag final">Final Answer</span>')
+            blocks.append(f'<section class="msg assistant"><div class="label">Assistant</div><pre>{escaped}</pre></section>')
         elif role == "tool":
-            # Try to pretty-print JSON
             try:
-                tool_data = json.loads(content)
-                if "error" in tool_data:
-                    border_color = "#f44336"
-                    bg = "#ffebee"
-                    icon = "❌ Error"
-                else:
-                    border_color = "#2196f3"
-                    bg = "#e8eaf6"
-                    icon = "📊 Observation"
-                formatted = json.dumps(tool_data, indent=2, ensure_ascii=False)
+                pretty = html.escape(json.dumps(json.loads(content), indent=2, ensure_ascii=False))
             except json.JSONDecodeError:
-                border_color = "#9e9e9e"
-                bg = "#f5f5f5"
-                icon = "📊 Observation"
-                formatted = content
-
-            html += f"""
-            <div style="background: {bg}; border-left: 4px solid {border_color}; padding: 12px; margin: 8px 0 8px 20px; border-radius: 4px;">
-              <strong>{icon}</strong>
-              <pre style="margin: 6px 0 0 0; white-space: pre-wrap; font-size: 13px;">{formatted}</pre>
-            </div>"""
-
-    html += "</div>"
-    return html
+                pretty = escaped
+            blocks.append(f'<section class="msg tool"><div class="label">Mock Tool Observation</div><pre>{pretty}</pre></section>')
+        else:
+            blocks.append(f'<section class="msg status"><div class="label">Status</div><div>{escaped}</div></section>')
+    blocks.append("</div>")
+    return "\n".join(blocks)
 
 
-def build_compare_view(base_answer: str, fine_tuned_answer: str, user_query: str) -> str:
-    """Build a side-by-side comparison HTML."""
+def render_column(title: str, subtitle: str, messages: list[dict[str, str]], success: bool, accent: str) -> str:
+    status = "completed" if success else "stopped"
     return f"""
-    <div style="display: flex; gap: 16px; max-width: 1000px; margin: 0 auto;">
-      <div style="flex: 1; background: #fff; border: 2px solid #e0e0e0; border-radius: 8px; padding: 16px;">
-        <h3 style="color: #f44336; margin-top: 0;">⚠️ 基座模型 (Qwen2.5-7B-Instruct)</h3>
-        <p style="color: #9e9e9e; font-size: 13px;">Zero-shot, 无微调</p>
-        <div style="background: #fff3e0; padding: 12px; border-radius: 6px; margin-top: 12px;">
-          <strong>Question:</strong> {user_query}
+    <section class="track-card" style="--accent:{accent}">
+      <div class="track-head">
+        <div>
+          <h3>{html.escape(title)}</h3>
+          <p>{html.escape(subtitle)}</p>
         </div>
-        <div style="background: #fafafa; padding: 12px; border-radius: 6px; margin-top: 8px; white-space: pre-wrap;">
-          <strong>Answer:</strong><br>{base_answer}
-        </div>
+        <span class="status-pill">{status}</span>
       </div>
-      <div style="flex: 1; background: #fff; border: 2px solid #4caf50; border-radius: 8px; padding: 16px;">
-        <h3 style="color: #4caf50; margin-top: 0;">✅ 微调模型 (Ours)</h3>
-        <p style="color: #9e9e9e; font-size: 13px;">ReAct QLoRA fine-tuned</p>
-        <div style="background: #fff3e0; padding: 12px; border-radius: 6px; margin-top: 12px;">
-          <strong>Question:</strong> {user_query}
-        </div>
-        <div style="background: #fafafa; padding: 12px; border-radius: 6px; margin-top: 8px; white-space: pre-wrap;">
-          <strong>Answer:</strong><br>{fine_tuned_answer}
-        </div>
-      </div>
-    </div>"""
+      {render_messages(messages)}
+    </section>
+    """
 
 
-# ── Build Gradio UI ─────────────────────────────────────
-def create_demo(model=None, tokenizer=None):
-    """Create the Gradio demo interface."""
+def adapter_label(adapter_name: str | None) -> tuple[str, str, str]:
+    if adapter_name == ADAPTER_V2:
+        return "v2 baseline LoRA", "34.0% strict pass | early masked SFT baseline", "#64748b"
+    if adapter_name == ADAPTER_V7:
+        return "v7 targeted LoRA", "43.0% strict pass | current best demo model", "#16a34a"
+    return "Base model", "no LoRA adapter | ReAct formatting may be unstable", "#dc2626"
 
-    def run_react_agent(user_query: str, temperature: float = 0.1) -> tuple:
-        """Execute one step of the ReAct loop."""
-        from src.data.react_format import build_system_prompt
 
-        tools_str = "\n".join(
-            f"- {name}({', '.join(f'{k}: {v}' for k, v in spec['parameters'].items())}): {spec['description']}"
-            for name, spec in DEMO_TOOLS.items()
+def run_track(
+    user_query: str,
+    adapter_name: str | None,
+    use_real_model: bool,
+    temperature: float,
+    max_turns: int,
+    max_new_tokens: int,
+) -> tuple[list[dict[str, str]], bool, str]:
+    if use_real_model:
+        messages, success = run_real_agent(user_query, adapter_name, temperature, max_turns, max_new_tokens)
+        return messages, success, "real"
+    profile = "base" if adapter_name is None else adapter_name
+    messages, success = scripted_agent(user_query, profile)
+    return messages, success, "scripted"
+
+
+def run_dual_demo(
+    user_query: str,
+    compare_mode: str,
+    use_real_model: bool,
+    temperature: float,
+    max_turns: int,
+    max_new_tokens: int,
+) -> tuple[str, str]:
+    query = user_query.strip()
+    if not query:
+        return render_messages([{"role": "status", "content": "请输入一个问题。"}]), "idle"
+
+    left_adapter = ADAPTER_V2 if compare_mode == TRACK_V2_V7 else None
+    right_adapter = ADAPTER_V7
+    started = time.time()
+
+    try:
+        left_messages, left_success, left_mode = run_track(
+            query, left_adapter, use_real_model, temperature, max_turns, max_new_tokens
         )
-
-        # In demo mode without a loaded model, use a simulated trajectory
-        if model is None:
-            messages = [
-                {"role": "system", "content": build_system_prompt(tools_str)},
-                {"role": "user", "content": user_query},
-            ]
-
-            # Simulate ReAct loop (for demonstration without GPU)
-            if "天气" in user_query or "weather" in user_query.lower():
-                city_match = re.search(r"(北京|上海|深圳|杭州|广州|成都|东京|纽约|伦敦)", user_query)
-                city = city_match.group(1) if city_match else "北京"
-
-                messages.append({
-                    "role": "assistant",
-                    "content": f"Thought: 用户想了解天气情况。我需要调用 get_weather 工具来获取 {city} 的天气数据。\nAction: get_weather(city=\"{city}\")\n"
-                })
-                weather_result = mock_tool_call("get_weather", city=city)
-                messages.append({"role": "tool", "content": weather_result})
-
-                weather_data = json.loads(weather_result)
-                messages.append({
-                    "role": "assistant",
-                    "content": (
-                        f"Thought: 天气数据已获取。{city}当前温度{weather_data['temperature']}°C，"
-                        f"天气{weather_data['condition']}，湿度{weather_data['humidity']}%。"
-                        f"可以根据这些信息回答用户了。\n"
-                        f"Final Answer: {city}当前天气为{weather_data['condition']}，"
-                        f"温度{weather_data['temperature']}°C，湿度{weather_data['humidity']}%。"
-                        f"{'适合户外运动！' if weather_data['temperature'] < 32 and weather_data['condition'] in ('晴', '晴朗', '多云') else '建议关注天气变化后再决定是否户外运动。'}\n"
-                    )
-                })
-
-            elif "股价" in user_query or "股票" in user_query or "stock" in user_query.lower():
-                symbol_match = re.search(r"([A-Z]{2,5})", user_query)
-                symbol = symbol_match.group(1) if symbol_match else "AAPL"
-
-                messages.append({
-                    "role": "assistant",
-                    "content": f"Thought: 用户想查询股票价格。我需要调用 get_stock_price 工具。\nAction: get_stock_price(symbol=\"{symbol}\")\n"
-                })
-                stock_result = mock_tool_call("get_stock_price", symbol=symbol)
-                messages.append({"role": "tool", "content": stock_result})
-
-                stock_data = json.loads(stock_result)
-                direction = "上涨" if stock_data["change_pct"] > 0 else "下跌"
-                messages.append({
-                    "role": "assistant",
-                    "content": (
-                        f"Thought: 已获取股票数据，可以直接返回给用户。\n"
-                        f"Final Answer: {symbol} 当前价格为 ${stock_data['price']}，"
-                        f"较前一日{direction} {abs(stock_data['change_pct'])}%。\n"
-                    )
-                })
-
-            else:
-                # Generic search trajectory
-                messages.append({
-                    "role": "assistant",
-                    "content": f"Thought: 用户问题需要搜索获取信息。我先用 search_web 搜索相关关键词。\nAction: search_web(query=\"{user_query}\")\n"
-                })
-                search_result = mock_tool_call("search_web", query=user_query)
-                messages.append({"role": "tool", "content": search_result})
-
-                search_data = json.loads(search_result)
-                sources = "\n".join(f"  - {r['title']}: {r['snippet']}" for r in search_data["results"][:3])
-                messages.append({
-                    "role": "assistant",
-                    "content": (
-                        f"Thought: 搜索返回了相关结果，我可以根据这些信息综合回答。\n"
-                        f"Final Answer: 根据搜索结果，关于「{user_query}」的相关信息如下：\n{sources}\n\n"
-                        f"以上是基于搜索结果的综合回答。如需更详细信息，建议查阅上述来源。\n"
-                    )
-                })
-
-            trajectory_html = build_trajectory_html(messages)
-            return trajectory_html, "Simulated (no model loaded)"
-
-        # With loaded model: real inference
-        # (requires vLLM or HF model to be passed in)
-        return "<div>Model inference not yet implemented in demo mode</div>", ""
-
-    def compare_models(user_query: str) -> str:
-        """Generate side-by-side comparison of base vs fine-tuned."""
-        base_answer = (
-            "根据我的了解，您可以通过查看天气预报应用或网站来获取最新天气信息。\n\n"
-            "一般天气信息包括温度、湿度、风速等指标。建议出门前查看实时天气。"
+        right_messages, right_success, right_mode = run_track(
+            query, right_adapter, use_real_model, temperature, max_turns, max_new_tokens
         )
-        fine_tuned_answer = (
-            "Thought: 需要查询天气数据。\n"
-            "Action: get_weather(city=\"北京\")\n\n"
-            "Observation: {\"city\": \"北京\", \"temperature\": 22, \"condition\": \"晴\", \"humidity\": 45}\n\n"
-            "Thought: 天气数据完整，可以直接回答用户。\n\n"
-            "Final Answer: 北京今天晴天，温度22°C，湿度45%，天气舒适，适合户外活动。"
+        fallback_note = ""
+    except Exception as exc:
+        left_profile = "base" if left_adapter is None else left_adapter
+        left_messages, left_success = scripted_agent(query, left_profile)
+        right_messages, right_success = scripted_agent(query, ADAPTER_V7)
+        left_mode = right_mode = "scripted fallback"
+        fallback_note = f"Real model unavailable, switched to scripted fallback: {type(exc).__name__}: {exc}"
+
+    left_title, left_subtitle, left_accent = adapter_label(left_adapter)
+    right_title, right_subtitle, right_accent = adapter_label(right_adapter)
+    html_out = f"""
+    <div class="dual-grid">
+      {render_column(left_title, f"{left_subtitle} | {left_mode}", left_messages, left_success, left_accent)}
+      {render_column(right_title, f"{right_subtitle} | {right_mode}", right_messages, right_success, right_accent)}
+    </div>
+    """
+    elapsed = f"{compare_mode} | {'real requested' if use_real_model else 'scripted'} | {time.time() - started:.1f}s"
+    if fallback_note:
+        elapsed = f"{elapsed} | {fallback_note}"
+    return html_out, elapsed
+
+
+def run_v7_demo(
+    user_query: str,
+    use_real_model: bool,
+    temperature: float,
+    max_turns: int,
+    max_new_tokens: int,
+) -> tuple[str, str]:
+    query = user_query.strip()
+    if not query:
+        return render_messages([{"role": "status", "content": "请输入一个问题。"}]), "idle"
+    started = time.time()
+    try:
+        messages, success, mode = run_track(query, ADAPTER_V7, use_real_model, temperature, max_turns, max_new_tokens)
+    except Exception as exc:
+        messages, success = scripted_agent(query, ADAPTER_V7)
+        mode = f"scripted fallback after {type(exc).__name__}: {exc}"
+    title, subtitle, accent = adapter_label(ADAPTER_V7)
+    return render_column(title, f"{subtitle} | {mode}", messages, success, accent), f"v7 single track | {time.time() - started:.1f}s"
+
+
+def metrics_markdown() -> str:
+    return f"""
+### 200-case held-out evaluation
+
+| Model | Strict pass | Single-tool | Multi-tool | Error recovery | No-tool |
+|---|---:|---:|---:|---:|---:|
+| v2 masked baseline | {EVAL_SUMMARY["v2"]["pass"]} | {EVAL_SUMMARY["v2"]["single"]} | {EVAL_SUMMARY["v2"]["multi"]} | {EVAL_SUMMARY["v2"]["err"]} | {EVAL_SUMMARY["v2"]["no_tool"]} |
+| v6 generic err/no-tool mix | {EVAL_SUMMARY["v6"]["pass"]} | {EVAL_SUMMARY["v6"]["single"]} | {EVAL_SUMMARY["v6"]["multi"]} | {EVAL_SUMMARY["v6"]["err"]} | {EVAL_SUMMARY["v6"]["no_tool"]} |
+| v7 targeted failure data | **{EVAL_SUMMARY["v7"]["pass"]}** | {EVAL_SUMMARY["v7"]["single"]} | **{EVAL_SUMMARY["v7"]["multi"]}** | **{EVAL_SUMMARY["v7"]["err"]}** | {EVAL_SUMMARY["v7"]["no_tool"]} |
+
+Use this demo conservatively: v7 improves structured tool use in a controlled
+held-out evaluator, especially multi-tool and error-recovery behavior. It is not
+a production agent, and no-tool behavior remains a known weakness.
+
+Local adapters:
+
+- v2: `{V2_LORA_PATH}`
+- v7: `{V7_LORA_PATH}`
+"""
+
+
+def deployment_markdown() -> str:
+    return """
+### Remote 4070S launch
+
+Run this on the remote 4070S machine, then open the browser on that same machine:
+
+```bash
+cd ReAct-Qlora
+python -m src.demo.app
+```
+
+Default URL: `http://127.0.0.1:7860`
+
+The app does not require a public network address. If CUDA/4-bit loading fails,
+the UI automatically falls back to scripted mock trajectories so the page still
+works for presentation flow checks.
+"""
+
+
+CSS = """
+.gradio-container { max-width: 1280px !important; }
+.dual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.track-card { border: 1px solid #cbd5e1; border-top: 4px solid var(--accent); border-radius: 8px; padding: 12px; background: #fff; }
+.track-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 10px; }
+.track-head h3 { margin: 0; font-size: 18px; color: #0f172a; }
+.track-head p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+.status-pill { color: var(--accent); background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 999px; padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+.trajectory { display: flex; flex-direction: column; gap: 9px; }
+.msg { border-left: 4px solid #8a94a6; background: #f7f8fa; padding: 10px; border-radius: 6px; }
+.msg.user { border-color: #2563eb; background: #eff6ff; }
+.msg.assistant { border-color: #16a34a; background: #f0fdf4; }
+.msg.tool { border-color: #7c3aed; background: #f5f3ff; }
+.msg.status { border-color: #dc2626; background: #fef2f2; }
+.label { font-size: 11px; font-weight: 700; color: #334155; text-transform: uppercase; margin-bottom: 5px; }
+.msg pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.5; }
+.tag { display: inline-block; font-weight: 700; margin: 2px 6px 2px 0; padding: 1px 6px; border-radius: 4px; }
+.tag.thought { color: #92400e; background: #fef3c7; }
+.tag.action { color: #166534; background: #dcfce7; }
+.tag.final { color: #5b21b6; background: #ede9fe; }
+@media (max-width: 900px) { .dual-grid { grid-template-columns: 1fr; } }
+"""
+
+
+def create_demo() -> gr.Blocks:
+    with gr.Blocks(title="ReAct QLoRA Dual-Track Demo", theme=gr.themes.Soft(), css=CSS) as demo:
+        gr.Markdown(
+            """
+# ReAct QLoRA Dual-Track Demo
+
+Default comparison: `v2_baseline_checkpoint1000_lora` vs
+`v7_targeted_final_lora`. Real mode loads one 4-bit base model and switches
+LoRA adapters sequentially. Tool observations are local mock outputs.
+"""
         )
-        return build_compare_view(base_answer, fine_tuned_answer, user_query)
-
-    with gr.Blocks(
-        title="ReAct Agent Demo",
-        theme=gr.themes.Soft(),
-        css="""
-        .react-trajectory { font-family: 'JetBrains Mono', monospace; }
-        """
-    ) as demo:
-        gr.Markdown("""
-        # 🤖 ReAct Agent — 推理与行动可视化
-
-        **基于 Qwen2.5-7B + ReAct 指令微调** | RTX 4070s 单卡训练 + 部署
-
-        输入你的问题，观察 Agent 如何通过 Thought → Action → Observation 的循环来推理和调用工具。
-        """)
 
         with gr.Tabs():
-            # Tab 1: Interactive ReAct Agent
-            with gr.TabItem("🔬 ReAct 推理演示"):
+            with gr.TabItem("Dual-track"):
                 with gr.Row():
-                    with gr.Column(scale=1):
-                        gr.Markdown("### 可用工具")
-                        tools_md = "\n".join(
-                            f"- **{name}**: {spec['description']}"
-                            for name, spec in DEMO_TOOLS.items()
-                        )
-                        gr.Markdown(tools_md)
-
-                    with gr.Column(scale=2):
-                        user_input = gr.Textbox(
-                            label="你的问题",
-                            placeholder="例如：北京今天天气怎么样？适合户外运动吗？",
+                    with gr.Column(scale=3):
+                        dual_query = gr.Textbox(
+                            label="Question",
+                            value="北京今天天气怎么样？现在几点？",
                             lines=2,
                         )
-                        with gr.Row():
-                            temperature = gr.Slider(0, 1, 0.1, label="Temperature")
-                            submit_btn = gr.Button("🚀 开始推理", variant="primary")
-
-                trajectory_output = gr.HTML(label="推理轨迹")
-                status_text = gr.Textbox(label="状态", visible=False)
-
-                submit_btn.click(
-                    run_react_agent,
-                    inputs=[user_input, temperature],
-                    outputs=[trajectory_output, status_text],
+                    with gr.Column(scale=1):
+                        compare_mode = gr.Radio(
+                            [TRACK_V2_V7, TRACK_BASE_V7],
+                            value=TRACK_V2_V7,
+                            label="Comparison",
+                        )
+                        use_real = gr.Checkbox(label="Use real model", value=True)
+                        temperature = gr.Slider(0.0, 1.0, value=0.1, step=0.05, label="Temperature")
+                        max_turns = gr.Slider(1, 6, value=4, step=1, label="Max turns")
+                        max_new_tokens = gr.Slider(64, 512, value=256, step=32, label="Max new tokens")
+                dual_btn = gr.Button("Run dual-track comparison", variant="primary")
+                dual_status = gr.Textbox(label="Status", interactive=False)
+                dual_output = gr.HTML(label="Dual-track output")
+                dual_btn.click(
+                    run_dual_demo,
+                    [dual_query, compare_mode, use_real, temperature, max_turns, max_new_tokens],
+                    [dual_output, dual_status],
                 )
-
-                # Example queries
                 gr.Examples(
                     examples=[
-                        ["北京今天天气怎么样？适合户外运动吗？"],
-                        ["查询一下 AAPL 的当前股价"],
-                        ["搜索一下 Python 异步编程的最佳实践"],
-                        ["东京现在几点了？"],
+                        ["北京今天天气怎么样？现在几点？", TRACK_V2_V7, True, 0.1, 4, 256],
+                        ["火星首都今天天气如何？", TRACK_V2_V7, True, 0.1, 4, 256],
+                        ["查询一下 AAPL 的当前股价", TRACK_V2_V7, True, 0.1, 4, 256],
+                        ["计算 15.8 * 23.4 等于多少？", TRACK_V2_V7, True, 0.1, 4, 256],
+                        ["北京今天天气怎么样？现在几点？", TRACK_BASE_V7, True, 0.1, 4, 256],
                     ],
-                    inputs=[user_input],
+                    inputs=[dual_query, compare_mode, use_real, temperature, max_turns, max_new_tokens],
                 )
 
-            # Tab 2: Before/After comparison
-            with gr.TabItem("⚡ 微调前后对比"):
-                gr.Markdown("""
-                ### 基座模型 vs 微调模型
-
-                同样的用户问题，左侧展示 **未微调的 Qwen2.5-7B-Instruct** 的输出，
-                右侧展示 **ReAct 微调后模型** 的输出。注意观察微调后的模型学会使用 Thought 链进行推理。
-                """)
-
-                compare_input = gr.Textbox(
-                    label="测试问题",
-                    value="北京今天天气怎么样？",
-                    lines=2,
+            with gr.TabItem("v7 single-track"):
+                with gr.Row():
+                    with gr.Column(scale=3):
+                        v7_query = gr.Textbox(label="Question", value="火星首都今天天气如何？", lines=2)
+                    with gr.Column(scale=1):
+                        v7_real = gr.Checkbox(label="Use real v7", value=True)
+                        v7_temperature = gr.Slider(0.0, 1.0, value=0.1, step=0.05, label="Temperature")
+                        v7_turns = gr.Slider(1, 6, value=4, step=1, label="Max turns")
+                        v7_tokens = gr.Slider(64, 512, value=256, step=32, label="Max new tokens")
+                v7_btn = gr.Button("Run v7", variant="primary")
+                v7_status = gr.Textbox(label="Status", interactive=False)
+                v7_output = gr.HTML(label="v7 output")
+                v7_btn.click(
+                    run_v7_demo,
+                    [v7_query, v7_real, v7_temperature, v7_turns, v7_tokens],
+                    [v7_output, v7_status],
                 )
-                compare_btn = gr.Button("对比", variant="primary")
-                compare_output = gr.HTML()
 
-                compare_btn.click(compare_models, [compare_input], [compare_output])
+            with gr.TabItem("Metrics"):
+                gr.Markdown(metrics_markdown())
 
-            # Tab 3: Metrics
-            with gr.TabItem("📊 评估指标"):
-                gr.Markdown("""
-                ### ReAct 微调效果
+            with gr.TabItem("Deploy"):
+                gr.Markdown(deployment_markdown())
 
-                在自定义 Tool-Eval 测试集（500 条）上的评估结果：
-
-                | 指标 | 基座模型 | 微调模型 | 提升 |
-                |------|---------|---------|------|
-                | 任务成功率 (LLM Judge) | 28% | 78% | +178% |
-                | 工具名称准确率 | 45% | 92% | +104% |
-                | 工具参数准确率 | 32% | 88% | +175% |
-                | 格式合规率 | 15% | 97% | +547% |
-                | 错误恢复率 | 0% | 42% | +∞ |
-                | 推理速度 | 48 tok/s | 45 tok/s | -6% |
-
-                > 在 RTX 4070s (12GB) 上，使用 vLLM + AWQ 4-bit 量化部署。
-                """)
+        demo.queue(default_concurrency_limit=1)
 
     return demo
 
 
-def main():
-    demo = create_demo()
-    demo.launch(
-        server_name="0.0.0.0",
-        server_port=7860,
-        share=False,
-    )
+def main() -> None:
+    port = int(os.environ.get("GRADIO_SERVER_PORT", "7860"))
+    server_name = os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1")
+    create_demo().launch(server_name=server_name, server_port=port, share=False)
 
 
 if __name__ == "__main__":
