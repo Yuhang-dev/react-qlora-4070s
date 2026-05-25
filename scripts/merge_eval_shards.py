@@ -9,15 +9,6 @@ from pathlib import Path
 from typing import Any
 
 
-CATEGORIES = [
-    "single_tool",
-    "multi_tool",
-    "error_recovery",
-    "no_tool",
-    "ambiguous_args",
-    "unseen_tool",
-]
-
 METRICS = [
     "passed",
     "tool_name_ok",
@@ -48,11 +39,10 @@ def summarize(rows: list[dict[str, Any]]) -> None:
         by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for row in model_rows:
             by_cat[row["category"]].append(row)
-        for category in CATEGORIES:
-            cat_rows = by_cat.get(category, [])
-            if cat_rows:
-                passed = sum(bool(row.get("passed")) for row in cat_rows)
-                print(f"  [{category}] {passed}/{len(cat_rows)} = {pct(passed, len(cat_rows))}")
+        for category in sorted(by_cat):
+            cat_rows = by_cat[category]
+            passed = sum(bool(row.get("passed")) for row in cat_rows)
+            print(f"  [{category}] {passed}/{len(cat_rows)} = {pct(passed, len(cat_rows))}")
 
 
 def validate(rows: list[dict[str, Any]], expected_cases: int | None, expected_models: int | None) -> None:

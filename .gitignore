@@ -30,6 +30,7 @@ outputs_alfworld/
 
 # Data (generated/raw)
 data/raw/
+data/raw_public/
 data/processed/
 data/synthetic/
 data/alfworld/
