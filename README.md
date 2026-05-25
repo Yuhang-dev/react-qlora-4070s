@@ -15,9 +15,10 @@ targeted data iteration.
 
 ## Main Result
 
-The current primary benchmark is `data/eval/heldout_cases_600.json`: 600 held-out
-cases, 100 per category. The evaluator uses mocked tool observations and strict
-checks for tool names, arguments, answer grounding, and unnecessary tool calls.
+The current primary benchmark is `data/eval/heldout_cases_600.json`: a
+template-generated 600-case held-out suite, 100 per category. The evaluator
+uses mocked tool observations and strict checks for tool names, arguments,
+answer grounding, and unnecessary tool calls.
 
 | Model | Strict pass | Tool name | Tool args | Answer | No obs hall | No-tool unnecessary |
 |---|---:|---:|---:|---:|---:|---:|
@@ -67,7 +68,8 @@ Historical 200-case ablation context:
 | shadow-v8 graft | 16.5% |
 
 The 200-case set was useful for iteration. The 600-case set is the preferred
-current benchmark for reporting v2/v6/v7 comparisons.
+current benchmark for reporting v2/v6/v7 comparisons, but it should be treated
+as an internal controlled suite rather than a public benchmark.
 
 ## Data
 
@@ -164,6 +166,9 @@ src/demo/app.py                   dual-track Gradio demo
   arithmetic formatting variants.
 - The benchmark uses mocked tool observations; it measures structured tool-use
   behavior, not live API robustness.
+- The 600-case suite is template-generated. For stronger external validity, a
+  future version should add a public or semi-public benchmark such as a BFCL or
+  ToolBench subset, or a manually labeled real-user query set.
 - Results should be described as controlled ReAct/tool-use reliability gains,
   not as broad agentic reasoning.
 

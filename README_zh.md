@@ -14,9 +14,9 @@ held-out 评估、失败样例分析和 targeted 数据迭代的受控实验。
 
 ## 主要结果
 
-当前主要评估集是 `data/eval/heldout_cases_600.json`：共 600 条 held-out
-case，每个类别 100 条。评估器使用 mock 工具返回，并严格检查工具名、工具参
-数、答案 grounding、Observation 幻觉和不必要工具调用。
+当前主要评估集是 `data/eval/heldout_cases_600.json`：一个模板生成的 600 条
+held-out suite，每个类别 100 条。评估器使用 mock 工具返回，并严格检查工具
+名、工具参数、答案 grounding、Observation 幻觉和不必要工具调用。
 
 | 模型 | Strict pass | Tool name | Tool args | Answer | No obs hall | No-tool unnecessary |
 |---|---:|---:|---:|---:|---:|---:|
@@ -65,7 +65,7 @@ case，每个类别 100 条。评估器使用 mock 工具返回，并严格检�
 | shadow-v8 graft | 16.5% |
 
 200-case 评估集适合快速迭代。当前报告 v2/v6/v7 时，优先使用 600-case
-benchmark。
+benchmark，但它应被视为内部受控评估集，而不是公开 benchmark。
 
 ## 数据
 
@@ -161,6 +161,8 @@ src/demo/app.py                   双轨 Gradio demo
 - 严格 exact matching 可能惩罚语义上可接受的搜索 query 或算术格式变体。
 - benchmark 使用 mock 工具返回，因此评估的是结构化工具调用行为，不是实时 API
   稳定性。
+- 600-case suite 仍然是模板生成的。为了增强外部泛化说服力，后续应加入公开
+  或半公开 benchmark，例如 BFCL / ToolBench 子集，或人工标注的真实用户问题集。
 - 结果应表述为受控 ReAct/tool-use 可靠性提升，而不是广义 Agent 推理能力提升。
 
 完整实验时间线和注意事项见 `FULL_EXPERIMENT_REPORT.md`。

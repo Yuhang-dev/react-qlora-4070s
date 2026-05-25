@@ -47,6 +47,12 @@ wandb/
 .env
 *.local.json
 
+# Local Codex handoff/memory files
+CODEX_*.md
+
+# Local draft artifacts
+docs/figures/react_qlora_results_academic.svg
+
 # OS
 .DS_Store
 Thumbs.db
