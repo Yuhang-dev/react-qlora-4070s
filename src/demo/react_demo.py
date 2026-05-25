@@ -265,7 +265,7 @@ def create_ui():
         gr.Markdown("""
         # ReAct Agent — Thought Action Observation
 
-        **Qwen2.5-7B-Instruct + QLoRA 微调** | RTX 4070s 12GB | SwanLab 追踪
+        **Qwen2.5-7B-Instruct + QLoRA 微调** | CUDA 推理 | SwanLab 追踪
 
         输入问题，观察 Agent 如何推理、调用工具、处理结果。
         """)

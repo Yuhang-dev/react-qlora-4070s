@@ -1,50 +1,95 @@
-# ReAct QLoRA Fine-tuning on Qwen2.5-7B-Instruct
+# ReAct QLoRA: Tool-Using Agent Fine-Tuning
 
-Fine-tune `Qwen2.5-7B-Instruct` with 4-bit QLoRA to improve ReAct-style tool-use reliability:
+This project fine-tunes `Qwen2.5-7B-Instruct` with 4-bit QLoRA to improve
+ReAct-style tool use:
 
 ```text
 Thought -> Action -> tool response -> Thought -> Final Answer
 ```
 
-The project focuses on a realistic experimental loop for a small tool-using agent: data generation, QLoRA training, strict held-out evaluation, failure analysis, and targeted data iteration.
+The focus is not a production agent. It is a controlled experiment around data
+generation, QLoRA training, strict held-out evaluation, failure analysis, and
+targeted data iteration.
 
-## Current Strict Results
+![ReAct QLoRA evaluation summary](docs/figures/react_qlora_eval_summary.svg)
 
-Evaluation uses `data/eval/heldout_cases.json`: 200 held-out cases across single-tool, multi-tool, error-recovery, no-tool, ambiguous-argument, and unseen-tool categories.
+## Main Result
 
-| Model | Strict Pass | Tool Name | Tool Args | Answer | No Obs Hall | No Tool Unnec |
-|-------|-------------|-----------|-----------|--------|-------------|----------------|
-| v2 masked SFT | 34% | 88% | 68% | 62% | 100% | 82% |
-| v6 template err/no-tool mix | 35% | 88% | 68% | 62% | 100% | 82% |
-| **v7 targeted failure data** | **43%** | **95%** | **76%** | **70%** | **100%** | **82%** |
+The current primary benchmark is `data/eval/heldout_cases_600.json`: 600 held-out
+cases, 100 per category. The evaluator uses mocked tool observations and strict
+checks for tool names, arguments, answer grounding, and unnecessary tool calls.
 
-By category, v7 improved the two areas targeted by failure analysis:
+| Model | Strict pass | Tool name | Tool args | Answer | No obs hall | No-tool unnecessary |
+|---|---:|---:|---:|---:|---:|---:|
+| v2 masked SFT | 38.2% | 83.8% | 74.7% | 69.5% | 100.0% | 76.0% |
+| v6 generic err/no-tool mix | 44.3% | 88.7% | 80.0% | 66.2% | 100.0% | 80.8% |
+| **v7 targeted failure data** | **48.0%** | **93.8%** | **84.0%** | **73.7%** | **100.0%** | 77.5% |
 
-| Category | v6 | v7 |
-|----------|----|----|
-| Single-tool | 70% | 70% |
-| Multi-tool | 54% | **64%** |
-| Error recovery | 0% | **25%** |
-| No-tool | 5% | 0% |
-| Ambiguous args | 10% | **20%** |
-| Unseen tool | 25% | 25% |
+By category:
 
-The important finding: blind template mixing did not help, but inspecting v6 failures and generating targeted v7 examples improved strict pass by +8 points in the same eval run.
+| Category | v2 | v6 | v7 |
+|---|---:|---:|---:|
+| Single-tool | 81% | 78% | 75% |
+| Multi-tool | 69% | 68% | **76%** |
+| Error recovery | 10% | 1% | **43%** |
+| No-tool | 15% | **44%** | 19% |
+| Ambiguous args | 40% | 41% | **43%** |
+| Unseen tool | 14% | **34%** | 32% |
 
-## What Was Fixed
+v7 is the strongest overall model on the larger benchmark. Its gains are
+concentrated where the targeted data was intended to help: multi-tool execution
+and recovery after tool errors. v6 remains better on no-tool behavior.
 
-- Native Qwen `tool` role formatting for training trajectories.
-- PEFT adapter loading to avoid adapter nesting/pollution during eval.
-- Tool-argument scoring bug that inflated earlier metrics.
-- Few-shot prompt observation hallucination.
-- Failure-analysis workflow via `scripts/09_analyze_eval_failures.py`.
+## Experiment Summary
+
+| Run | Training data | Main purpose | Outcome |
+|---|---|---|---|
+| v1 | Original 8,640 samples, full-text SFT | First ReAct SFT baseline | Learned basic tool format |
+| v2 | Original 8,640 samples, assistant-loss masking | Masking ablation | Similar to v1 |
+| v3 | Heavy no-tool mix | Reduce over-tooling | Regressed multi-tool behavior |
+| v5 | Native Qwen tool role only | Isolate format fix | Did not break the plateau |
+| v6 | Generic error-recovery + small no-tool mix | Improve recovery/no-tool | Better no-tool, weak recovery |
+| v7 | Targeted failure-mode data | Fix v6 failure patterns | Best overall, strong recovery |
+| shadow-v8 | Base-model LoRA grafted to Instruct | Shadow-FT-inspired ablation | Underperformed, not used |
+
+Historical 200-case ablation context:
+
+| Model | Strict pass |
+|---|---:|
+| base zero-shot | 11% |
+| base few-shot | 8% |
+| v1 full-text SFT | 36% |
+| v2 masked SFT | 34% |
+| v3 heavy no-tool mix | 32% |
+| v5 native tool role | 31.5% |
+| v6 generic mix | 35% |
+| v7 targeted data | 43% |
+| shadow-v8 graft | 16.5% |
+
+The 200-case set was useful for iteration. The 600-case set is the preferred
+current benchmark for reporting v2/v6/v7 comparisons.
+
+## Data
+
+v7 trains on `data/processed/train_v7.jsonl`:
+
+| Component | Samples |
+|---|---:|
+| Original ReAct trajectories | 8,640 |
+| Targeted error-recovery | 700 |
+| Targeted no-tool | 450 |
+| Targeted ambiguous-query | 300 |
+| Targeted multi-tool reinforcement | 450 |
+| **Total** | **10,540** |
+
+The targeted data is generated by `scripts/07_generate_v7_targeted.py` after
+inspecting v6 held-out failures. The main correction is distributional: v6 often
+learned "tool error -> extra fallback call", while the strict benchmark usually
+expects "one failed tool call -> grounded explanation".
 
 ## Training
 
 ```bash
-cd /root/autodl-tmp/ReAct-Qlora
-source /root/autodl-tmp/react_env/bin/activate
-
 python scripts/07_generate_v7_targeted.py
 
 torchrun --nproc_per_node=2 scripts/04_train.py \
@@ -55,51 +100,71 @@ torchrun --nproc_per_node=2 scripts/04_train.py \
   --output_dir outputs
 ```
 
-Training setup:
+Key setup:
 
-| Metric | Value |
-|--------|-------|
+| Item | Value |
+|---|---|
 | Base model | `unsloth/Qwen2.5-7B-Instruct-bnb-4bit` |
-| Method | QLoRA, LoRA r=32, alpha=64 |
-| Hardware | 2x NVIDIA RTX 4090D |
-| Effective batch | 16 |
-| Epochs | 2 |
-| v7 train data | 10,540 samples |
-| v7 train loss | 0.155 |
+| Fine-tuning | QLoRA, LoRA r=32, alpha=64 |
+| Training | 2 epochs, effective batch 16 |
+| v7 train loss | ~0.155 |
 
 ## Evaluation
 
+Single-process evaluation:
+
 ```bash
 python scripts/eval_heldout.py \
-  --models ft_v2,ft_v5,ft_v6,ft_v7 \
-  --checkpoints "ft_v2:outputs/test_2x4090_20260524_1015/checkpoint-1000,ft_v5:outputs/test_v5_fixed_format_20260524_2045/final_lora,ft_v6:outputs/test_v6_errrec_notool_20260524_2223/final_lora,ft_v7:outputs/test_v7_targeted_20260525_0050/final_lora" \
-  --output outputs/eval_v7_results.json
+  --models ft_v2,ft_v6,ft_v7 \
+  --checkpoints "ft_v2:outputs/test_2x4090_20260524_1015/checkpoint-1000,ft_v6:outputs/test_v6_errrec_notool_20260524_2223/final_lora,ft_v7:outputs/test_v7_targeted_20260525_0050/final_lora" \
+  --cases data/eval/heldout_cases_600.json \
+  --output outputs/eval_600_v2_v6_v7_results.json
 ```
 
-Analyze failures:
+Two-GPU sharded evaluation:
 
 ```bash
-python scripts/09_analyze_eval_failures.py \
-  --results outputs/eval_v7_results.json \
-  --model ft_v7
+bash scripts/run_eval_600_sharded.sh
 ```
+
+The sharded path evaluates disjoint case slices and merges the JSON rows with
+`scripts/merge_eval_shards.py`.
+
+## Demo
+
+The Gradio demo compares v2 and v7 while loading one 4-bit base model and
+switching LoRA adapters sequentially:
+
+```bash
+python -m src.demo.app
+```
+
+It uses local mock tools, not live weather, stock, or web APIs.
 
 ## Project Structure
 
 ```text
-configs/                    training and DeepSpeed configs
-data/eval/heldout_cases.json strict 200-case held-out benchmark
-scripts/04_train.py          QLoRA training entrypoint
+configs/                         training and DeepSpeed configs
+data/eval/heldout_cases.json      original 200-case benchmark
+data/eval/heldout_cases_600.json  current 600-case benchmark
+scripts/04_train.py               QLoRA training entrypoint
 scripts/07_generate_v7_targeted.py
-scripts/09_analyze_eval_failures.py
-src/data/react_format.py     ReAct parsing and validation helpers
-tests/                       format/parser tests
+scripts/10_generate_heldout_600.py
+scripts/eval_heldout.py
+scripts/merge_eval_shards.py
+src/data/react_format.py          ReAct parsing and validation helpers
+src/demo/app.py                   dual-track Gradio demo
 ```
 
 ## Limitations
 
-- No-tool behavior remains weak under the current tool-heavy eval system prompt.
-- Strict exact string matching penalizes semantically reasonable argument variants.
-- This is an experimental 7B ReAct/tool-use reliability project, not a production-grade general agent.
+- No-tool behavior is still not solved. v6 is stronger on no-tool, while v7 is
+  stronger overall and much better at error recovery.
+- Strict exact matching can penalize semantically acceptable search queries or
+  arithmetic formatting variants.
+- The benchmark uses mocked tool observations; it measures structured tool-use
+  behavior, not live API robustness.
+- Results should be described as controlled ReAct/tool-use reliability gains,
+  not as broad agentic reasoning.
 
-See `FULL_EXPERIMENT_REPORT.md` for the complete experiment timeline and caveats.
+See `FULL_EXPERIMENT_REPORT.md` for the full timeline and caveats.

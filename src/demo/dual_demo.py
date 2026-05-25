@@ -240,7 +240,7 @@ def create_ui():
         **左: Baseline A** (Qwen2.5-7B-Instruct + 强 ReAct Prompt + Few-shot)
         **右: Ours** (QLoRA 微调模型 + ReAct Prompt)
 
-        12GB 4070s 单卡同时运行两个模型。实时展示完整推理轨迹。
+        单机 CUDA 环境运行双轨对比。实时展示完整推理轨迹。
         """)
 
         query = gr.Textbox(

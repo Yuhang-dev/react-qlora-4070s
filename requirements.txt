@@ -1,4 +1,4 @@
-# ReAct Fine-tuning on RTX 4070s (12GB)
+# ReAct fine-tuning environment
 # ─────────────────────────────────────────
 #
 # Install steps (order matters):

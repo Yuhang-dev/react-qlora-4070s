@@ -1,8 +1,8 @@
-"""Remote 4070S Gradio demo for v2/v7 ReAct QLoRA comparison.
+"""Remote Gradio demo for v2/v7 ReAct QLoRA comparison.
 
 The production path loads one 4-bit Qwen2.5-7B-Instruct base model and attaches
 two LoRA adapters. v2/v7 are run sequentially with set_adapter(), which keeps
-VRAM usage suitable for a single 12GB 4070S. A scripted mock fallback is kept so
+VRAM usage suitable for a single CUDA GPU. A scripted mock fallback is kept so
 the UI still works if CUDA or 4-bit dependencies are unavailable.
 """
 
@@ -33,9 +33,9 @@ TRACK_V2_V7 = "v2 vs v7"
 TRACK_BASE_V7 = "base vs v7"
 
 EVAL_SUMMARY = {
-    "v2": {"pass": "34.0%", "single": "35/50", "multi": "27/50", "err": "0/40", "no_tool": "1/20"},
-    "v6": {"pass": "35.0%", "single": "35/50", "multi": "27/50", "err": "0/40", "no_tool": "1/20"},
-    "v7": {"pass": "43.0%", "single": "35/50", "multi": "32/50", "err": "10/40", "no_tool": "0/20"},
+    "v2": {"pass": "38.2%", "single": "81/100", "multi": "69/100", "err": "10/100", "no_tool": "15/100"},
+    "v6": {"pass": "44.3%", "single": "78/100", "multi": "68/100", "err": "1/100", "no_tool": "44/100"},
+    "v7": {"pass": "48.0%", "single": "75/100", "multi": "76/100", "err": "43/100", "no_tool": "19/100"},
 }
 
 SYSTEM_PROMPT = """You are a helpful ReAct assistant with access to tools.
@@ -531,7 +531,7 @@ def run_v7_demo(
 
 def metrics_markdown() -> str:
     return f"""
-### 200-case held-out evaluation
+### 600-case held-out evaluation
 
 | Model | Strict pass | Single-tool | Multi-tool | Error recovery | No-tool |
 |---|---:|---:|---:|---:|---:|
@@ -552,9 +552,9 @@ Local adapters:
 
 def deployment_markdown() -> str:
     return """
-### Remote 4070S launch
+### Remote launch
 
-Run this on the remote 4070S machine, then open the browser on that same machine:
+Run this on the remote machine, then open the browser on that same machine:
 
 ```bash
 cd ReAct-Qlora
