@@ -79,4 +79,68 @@ bash scripts/run_public_eval_sharded.sh
 
 ## Results
 
-Pending.
+Completed on the remote 2x RTX 4090 D machine with two case-level shards.
+
+Local result artifacts:
+
+```text
+outputs/eval_public_toolbench_results.json
+outputs/eval_public_toolbench_shards/merge.log
+outputs/eval_public_bfcl_results.json
+outputs/eval_public_bfcl_shards/merge.log
+```
+
+These output files are under `outputs/` and are not committed.
+
+### ToolBench-Static-Derived
+
+600 cases: 400 in-domain, 200 out-of-domain.
+
+| Model | Strict pass | Tool name | Tool args | In-domain | Out-of-domain |
+|---|---:|---:|---:|---:|---:|
+| base_zero | 201/600 = 33.5% | 51.3% | 33.5% | 33.5% | 33.5% |
+| ft_v2 | 186/600 = 31.0% | 45.2% | 31.0% | 29.0% | 35.0% |
+| ft_v6 | 190/600 = 31.7% | 46.2% | 31.7% | 31.0% | 33.0% |
+| ft_v7 | 182/600 = 30.3% | 43.3% | 30.3% | 29.2% | 32.5% |
+
+Interpretation:
+
+- Fine-tuned checkpoints do not beat the base model on this public-derived
+  ToolBench next-action adaptation.
+- The main failure is wrong tool selection in a much broader API namespace, not
+  observation hallucination.
+- This suggests the internal v7 gain is targeted to the project's controlled
+  tool family and failure policies, not broad ToolBench-style API
+  generalization.
+
+### BFCL-Derived
+
+600 cases sampled from BFCL v1 public files. Important caveat: the raw
+HuggingFace files used here do not include official `possible_answer` labels, so
+this adapter measures function selection / relevance behavior and is not
+official BFCL scoring.
+
+| Model | Strict pass | Simple | Relevance | Multiple | Parallel | Parallel-multiple |
+|---|---:|---:|---:|---:|---:|---:|
+| base_zero | 440/600 = 73.3% | 99.4% | 79.2% | 36.0% | 100.0% | 36.4% |
+| ft_v2 | 343/600 = 57.2% | 98.8% | 4.2% | 36.0% | 100.0% | 30.9% |
+| ft_v6 | 348/600 = 58.0% | 98.1% | 6.7% | 36.0% | 99.1% | 34.5% |
+| ft_v7 | 345/600 = 57.5% | 97.5% | 2.5% | 36.0% | 100.0% | 36.4% |
+
+Interpretation:
+
+- Base zero-shot is strongest overall because it is much better on the
+  relevance/no-tool subset.
+- The fine-tuned checkpoints keep high simple/parallel function selection, but
+  strongly over-call tools when the relevant BFCL file expects no call.
+- This aligns with the project's existing limitation: no-tool behavior remains
+  hard after tool-heavy ReAct SFT.
+
+## Takeaways
+
+- Public-derived evaluation is less favorable than the internal 600-case suite.
+- v7 remains useful as a controlled ReAct/tool-recovery demo model, but current
+  evidence does not support claiming broad public tool-use benchmark gains.
+- The next research step should target public-style API generalization and
+  no-tool/relevance calibration, ideally using official BFCL labels or a
+  stronger ToolBench/StableToolBench scoring setup.
