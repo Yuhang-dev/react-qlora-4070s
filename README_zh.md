@@ -10,7 +10,7 @@ Thought -> Action -> tool response -> Thought -> Final Answer
 这不是一个生产级通用 Agent 项目，而是一个围绕数据生成、QLoRA 训练、严格
 held-out 评估、失败样例分析和 targeted 数据迭代的受控实验。
 
-![ReAct QLoRA evaluation summary](docs/figures/react_qlora_eval_summary.svg)
+![ReAct QLoRA evaluation summary](docs/figures/react_qlora_eval_summary_readme.svg)
 
 ## 主要结果
 
@@ -164,4 +164,3 @@ src/demo/app.py                   双轨 Gradio demo
 - 结果应表述为受控 ReAct/tool-use 可靠性提升，而不是广义 Agent 推理能力提升。
 
 完整实验时间线和注意事项见 `FULL_EXPERIMENT_REPORT.md`。
-

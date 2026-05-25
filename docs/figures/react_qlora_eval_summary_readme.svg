@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="980" viewBox="0 0 1500 980">
+<rect width="1500" height="980" fill="#ffffff"/>
+<text x="80" y="42" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#111827">ReAct QLoRA evaluation summary</text>
+<text x="80" y="68" font-family="Arial, sans-serif" font-size="15" fill="#4b5563">Primary result: 600-case held-out benchmark, 100 cases per category. Tool outputs are mocked by the evaluator.</text>
+<text x="80" y="92" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">A. Overall strict pass (600 cases)</text>
+<line x1="80" y1="455" x2="690" y2="455" stroke="#d1d5db"/>
+<line x1="80" y1="105" x2="80" y2="455" stroke="#d1d5db"/>
+<line x1="80" y1="455.0" x2="690" y2="455.0" stroke="#eef2f7"/>
+<text x="68" y="460.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">0%</text>
+<line x1="80" y1="385.0" x2="690" y2="385.0" stroke="#eef2f7"/>
+<text x="68" y="390.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">20%</text>
+<line x1="80" y1="315.0" x2="690" y2="315.0" stroke="#eef2f7"/>
+<text x="68" y="320.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">40%</text>
+<line x1="80" y1="245.0" x2="690" y2="245.0" stroke="#eef2f7"/>
+<text x="68" y="250.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">60%</text>
+<line x1="80" y1="175.0" x2="690" y2="175.0" stroke="#eef2f7"/>
+<text x="68" y="180.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">80%</text>
+<line x1="80" y1="105.0" x2="690" y2="105.0" stroke="#eef2f7"/>
+<text x="68" y="110.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">100%</text>
+<rect x="155" y="321.4" width="90" height="133.6" fill="#8b95a5" rx="4"/>
+<text x="200.0" y="313.4" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">38.2%</text>
+<text x="200.0" y="481" font-family="Arial, sans-serif" font-size="15" fill="#111827" text-anchor="middle">v2</text>
+<rect x="315" y="299.8" width="90" height="155.2" fill="#4c78a8" rx="4"/>
+<text x="360.0" y="291.8" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">44.3%</text>
+<text x="360.0" y="481" font-family="Arial, sans-serif" font-size="15" fill="#111827" text-anchor="middle">v6</text>
+<rect x="475" y="287.0" width="90" height="168.0" fill="#2ca02c" rx="4"/>
+<text x="520.0" y="279.0" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">48.0%</text>
+<text x="520.0" y="481" font-family="Arial, sans-serif" font-size="15" fill="#111827" text-anchor="middle">v7</text>
+<text x="690" y="129" font-family="Arial, sans-serif" font-size="13" fill="#2ca02c" text-anchor="end">v7 leads by +9.8 pts vs v2</text>
+<text x="800" y="92" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">B. Category strict pass (600 cases)</text>
+<line x1="800" y1="455" x2="1420" y2="455" stroke="#d1d5db"/>
+<line x1="800" y1="105" x2="800" y2="455" stroke="#d1d5db"/>
+<line x1="800" y1="455.0" x2="1420" y2="455.0" stroke="#eef2f7"/>
+<text x="788" y="460.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">0%</text>
+<line x1="800" y1="385.0" x2="1420" y2="385.0" stroke="#eef2f7"/>
+<text x="788" y="390.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">20%</text>
+<line x1="800" y1="315.0" x2="1420" y2="315.0" stroke="#eef2f7"/>
+<text x="788" y="320.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">40%</text>
+<line x1="800" y1="245.0" x2="1420" y2="245.0" stroke="#eef2f7"/>
+<text x="788" y="250.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">60%</text>
+<line x1="800" y1="175.0" x2="1420" y2="175.0" stroke="#eef2f7"/>
+<text x="788" y="180.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">80%</text>
+<line x1="800" y1="105.0" x2="1420" y2="105.0" stroke="#eef2f7"/>
+<text x="788" y="110.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">100%</text>
+<rect x="835" y="171.5" width="18" height="283.5" fill="#8b95a5"/>
+<rect x="856" y="182.0" width="18" height="273.0" fill="#4c78a8"/>
+<rect x="877" y="192.5" width="18" height="262.5" fill="#2ca02c"/>
+<text x="863" y="479" font-family="Arial, sans-serif" font-size="12" fill="#111827" text-anchor="middle">Single</text>
+<rect x="921" y="213.5" width="18" height="241.5" fill="#8b95a5"/>
+<rect x="942" y="217.0" width="18" height="238.0" fill="#4c78a8"/>
+<rect x="963" y="189.0" width="18" height="266.0" fill="#2ca02c"/>
+<text x="949" y="479" font-family="Arial, sans-serif" font-size="12" fill="#111827" text-anchor="middle">Multi</text>
+<rect x="1007" y="420.0" width="18" height="35.0" fill="#8b95a5"/>
+<rect x="1028" y="451.5" width="18" height="3.5" fill="#4c78a8"/>
+<rect x="1049" y="304.5" width="18" height="150.5" fill="#2ca02c"/>
+<text x="1035" y="479" font-family="Arial, sans-serif" font-size="12" fill="#111827" text-anchor="middle">Recovery</text>
+<rect x="1093" y="402.5" width="18" height="52.5" fill="#8b95a5"/>
+<rect x="1114" y="301.0" width="18" height="154.0" fill="#4c78a8"/>
+<rect x="1135" y="388.5" width="18" height="66.5" fill="#2ca02c"/>
+<text x="1121" y="479" font-family="Arial, sans-serif" font-size="12" fill="#111827" text-anchor="middle">No-tool</text>
+<rect x="1179" y="315.0" width="18" height="140.0" fill="#8b95a5"/>
+<rect x="1200" y="311.5" width="18" height="143.5" fill="#4c78a8"/>
+<rect x="1221" y="304.5" width="18" height="150.5" fill="#2ca02c"/>
+<text x="1207" y="479" font-family="Arial, sans-serif" font-size="12" fill="#111827" text-anchor="middle">Ambiguous</text>
+<rect x="1265" y="406.0" width="18" height="49.0" fill="#8b95a5"/>
+<rect x="1286" y="336.0" width="18" height="119.0" fill="#4c78a8"/>
+<rect x="1307" y="343.0" width="18" height="112.0" fill="#2ca02c"/>
+<text x="1293" y="479" font-family="Arial, sans-serif" font-size="12" fill="#111827" text-anchor="middle">Unseen</text>
+<rect x="1210" y="92" width="14" height="14" fill="#8b95a5"/>
+<text x="1230" y="104" font-family="Arial, sans-serif" font-size="13" fill="#111827">v2</text>
+<rect x="1274" y="92" width="14" height="14" fill="#4c78a8"/>
+<text x="1294" y="104" font-family="Arial, sans-serif" font-size="13" fill="#111827">v6</text>
+<rect x="1338" y="92" width="14" height="14" fill="#2ca02c"/>
+<text x="1358" y="104" font-family="Arial, sans-serif" font-size="13" fill="#111827">v7</text>
+<text x="80" y="542" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">C. Ablation context (200-case quick benchmark)</text>
+<line x1="80" y1="850" x2="1420" y2="850" stroke="#d1d5db"/>
+<line x1="80" y1="570" x2="80" y2="850" stroke="#d1d5db"/>
+<line x1="80" y1="850.0" x2="1420" y2="850.0" stroke="#eef2f7"/>
+<text x="68" y="855.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">0%</text>
+<line x1="80" y1="794.0" x2="1420" y2="794.0" stroke="#eef2f7"/>
+<text x="68" y="799.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">20%</text>
+<line x1="80" y1="738.0" x2="1420" y2="738.0" stroke="#eef2f7"/>
+<text x="68" y="743.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">40%</text>
+<line x1="80" y1="682.0" x2="1420" y2="682.0" stroke="#eef2f7"/>
+<text x="68" y="687.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">60%</text>
+<line x1="80" y1="626.0" x2="1420" y2="626.0" stroke="#eef2f7"/>
+<text x="68" y="631.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">80%</text>
+<line x1="80" y1="570.0" x2="1420" y2="570.0" stroke="#eef2f7"/>
+<text x="68" y="575.0" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">100%</text>
+<rect x="185" y="754.8" width="110" height="95.2" fill="#8b95a5" rx="4"/>
+<text x="240.0" y="746.8" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">34.0%</text>
+<text x="240.0" y="875" font-family="Arial, sans-serif" font-size="14" fill="#111827" text-anchor="middle">v2</text>
+<rect x="385" y="761.8" width="110" height="88.2" fill="#6b7280" rx="4"/>
+<text x="440.0" y="753.8" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">31.5%</text>
+<text x="440.0" y="875" font-family="Arial, sans-serif" font-size="14" fill="#111827" text-anchor="middle">v5</text>
+<rect x="585" y="752.0" width="110" height="98.0" fill="#4c78a8" rx="4"/>
+<text x="640.0" y="744.0" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">35.0%</text>
+<text x="640.0" y="875" font-family="Arial, sans-serif" font-size="14" fill="#111827" text-anchor="middle">v6</text>
+<rect x="785" y="729.6" width="110" height="120.4" fill="#2ca02c" rx="4"/>
+<text x="840.0" y="721.6" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">43.0%</text>
+<text x="840.0" y="875" font-family="Arial, sans-serif" font-size="14" fill="#111827" text-anchor="middle">v7</text>
+<rect x="985" y="803.8" width="110" height="46.2" fill="#d95f5f" rx="4"/>
+<text x="1040.0" y="795.8" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">16.5%</text>
+<text x="1040.0" y="875" font-family="Arial, sans-serif" font-size="14" fill="#111827" text-anchor="middle">shadow-v8</text>
+<text x="900" y="604" font-family="Arial, sans-serif" font-size="14" fill="#374151">v5 isolates native tool-role format; v6 adds generic recovery/no-tool.</text>
+<text x="900" y="628" font-family="Arial, sans-serif" font-size="14" fill="#374151">v7 adds targeted failure-mode data for multi-tool and recovery failures.</text>
+<text x="900" y="652" font-family="Arial, sans-serif" font-size="14" fill="#374151">shadow-v8 graft underperformed and is not used for the demo.</text>
+<text x="1420" y="950" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">Generated from local eval JSON files</text>
+</svg>

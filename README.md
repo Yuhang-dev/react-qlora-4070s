@@ -11,7 +11,7 @@ The focus is not a production agent. It is a controlled experiment around data
 generation, QLoRA training, strict held-out evaluation, failure analysis, and
 targeted data iteration.
 
-![ReAct QLoRA evaluation summary](docs/figures/react_qlora_eval_summary.svg)
+![ReAct QLoRA evaluation summary](docs/figures/react_qlora_eval_summary_readme.svg)
 
 ## Main Result
 
