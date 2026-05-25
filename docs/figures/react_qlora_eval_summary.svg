@@ -2,7 +2,7 @@
 <rect width="1500" height="980" fill="#ffffff"/>
 <text x="80" y="42" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#111827">ReAct QLoRA evaluation summary</text>
 <text x="80" y="68" font-family="Arial, sans-serif" font-size="15" fill="#4b5563">Primary result: 600-case held-out benchmark, 100 cases per category. Tool outputs are mocked by the evaluator.</text>
-<text x="80" y="77" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">A. Overall strict pass (600 cases)</text>
+<text x="80" y="92" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">A. Overall strict pass (600 cases)</text>
 <line x1="80" y1="455" x2="690" y2="455" stroke="#d1d5db"/>
 <line x1="80" y1="105" x2="80" y2="455" stroke="#d1d5db"/>
 <line x1="80" y1="455.0" x2="690" y2="455.0" stroke="#eef2f7"/>
@@ -27,7 +27,7 @@
 <text x="520.0" y="279.0" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">48.0%</text>
 <text x="520.0" y="481" font-family="Arial, sans-serif" font-size="15" fill="#111827" text-anchor="middle">v7</text>
 <text x="690" y="129" font-family="Arial, sans-serif" font-size="13" fill="#2ca02c" text-anchor="end">v7 leads by +9.8 pts vs v2</text>
-<text x="800" y="77" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">B. Category strict pass (600 cases)</text>
+<text x="800" y="92" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#111827">B. Category strict pass (600 cases)</text>
 <line x1="800" y1="455" x2="1420" y2="455" stroke="#d1d5db"/>
 <line x1="800" y1="105" x2="800" y2="455" stroke="#d1d5db"/>
 <line x1="800" y1="455.0" x2="1420" y2="455.0" stroke="#eef2f7"/>
@@ -102,7 +102,8 @@
 <rect x="985" y="803.8" width="110" height="46.2" fill="#d95f5f" rx="4"/>
 <text x="1040.0" y="795.8" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">16.5%</text>
 <text x="1040.0" y="875" font-family="Arial, sans-serif" font-size="14" fill="#111827" text-anchor="middle">shadow-v8</text>
-<text x="900" y="604" font-family="Arial, sans-serif" font-size="14" fill="#374151">v5 isolates native tool-role format; v6 adds generic recovery/no-tool; v7 adds targeted failure-mode data.</text>
-<text x="900" y="628" font-family="Arial, sans-serif" font-size="14" fill="#374151">shadow-v8 is a Base-trained LoRA grafted onto Instruct; it underperformed and is not used for the demo.</text>
+<text x="900" y="604" font-family="Arial, sans-serif" font-size="14" fill="#374151">v5 isolates native tool-role format; v6 adds generic recovery/no-tool.</text>
+<text x="900" y="628" font-family="Arial, sans-serif" font-size="14" fill="#374151">v7 adds targeted failure-mode data for multi-tool and recovery failures.</text>
+<text x="900" y="652" font-family="Arial, sans-serif" font-size="14" fill="#374151">shadow-v8 graft underperformed and is not used for the demo.</text>
 <text x="1420" y="950" font-family="Arial, sans-serif" font-size="12" fill="#6b7280" text-anchor="end">Generated from local eval JSON files</text>
 </svg>
