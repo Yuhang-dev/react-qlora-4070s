@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd /root/autodl-tmp/ReAct-Qlora
+REPO_DIR=${REPO_DIR:-/root/autodl-tmp/ReAct-Qlora}
+cd "$REPO_DIR"
 source /root/autodl-tmp/react_env/bin/activate
 
 export HF_HUB_OFFLINE=1
