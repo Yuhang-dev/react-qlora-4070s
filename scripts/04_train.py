@@ -131,6 +131,8 @@ def main():
     parser.add_argument("--config", type=str, default="configs/train_config.yaml")
     parser.add_argument("--train_file", type=str, default=None)
     parser.add_argument("--val_file", type=str, default=None)
+    parser.add_argument("--model_name", type=str, default=None, help="Override cfg['model']['name']; useful for Base/Instruct ablations")
+    parser.add_argument("--train_embeddings", action="store_true", help="Also LoRA-train embed_tokens and lm_head for base-model chat-token experiments")
     parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--deepspeed", type=str, default=None, help="DeepSpeed config path")
     parser.add_argument("--mask_observation", action="store_true", help="Mask system/user/tool tokens, only compute loss on assistant")
@@ -143,6 +145,8 @@ def main():
         cfg["data"]["train_file"] = args.train_file
     if args.val_file:
         cfg["data"]["val_file"] = args.val_file
+    if args.model_name:
+        cfg["model"]["name"] = args.model_name
     if args.output_dir:
         cfg["output"]["dir"] = args.output_dir
 
@@ -163,6 +167,9 @@ def main():
         run_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        swanlab_api_key = os.environ.get("SWANLAB_API_KEY")
+        if is_main and swanlab_api_key:
+            swanlab.login(api_key=swanlab_api_key)
         swanlab.init(
             project="react-finetune",
             experiment_name=exp_name,
@@ -192,16 +199,25 @@ def main():
     )
 
     lora_cfg = cfg["lora"]
+    target_modules = list(lora_cfg["target_modules"])
+    modules_to_save = None
+    if args.train_embeddings:
+        # Unsloth expects tied embeddings to be trained via modules_to_save.
+        # Passing lm_head as a plain LoRA target can leave output tokens frozen.
+        modules_to_save = ["embed_tokens", "lm_head"]
+
     model = FastLanguageModel.get_peft_model(
         model,
         r=lora_cfg["r"],
-        target_modules=lora_cfg["target_modules"],
+        target_modules=target_modules,
         lora_alpha=lora_cfg["alpha"],
         lora_dropout=lora_cfg["dropout"],
         bias="none",
         use_gradient_checkpointing=cfg["training"]["gradient_checkpointing"],
         random_state=seed,
         use_rslora=False,
+        modules_to_save=modules_to_save,
+        ensure_weight_tying=args.train_embeddings,
     )
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -359,6 +375,9 @@ def main():
         print(f"  Val:        {len(val_ds)} samples")
     print(f"  Max seq:    {cfg['model']['max_seq_length']}")
     print(f"  LoRA:       r={lora_cfg['r']} alpha={lora_cfg['alpha']} dropout={lora_cfg['dropout']}")
+    print(f"  Targets:    {', '.join(target_modules)}")
+    if modules_to_save:
+        print(f"  Save mods:  {', '.join(modules_to_save)}")
     print(f"  Batch:      {train_cfg['per_device_train_batch_size']} x {train_cfg['gradient_accumulation_steps']} x {n_gpus_actual} GPUs = {train_cfg['per_device_train_batch_size'] * train_cfg['gradient_accumulation_steps'] * n_gpus_actual}")
     print(f"  LR:         {train_cfg['learning_rate']}")
     print(f"  Mask obs:   {args.mask_observation}")
